@@ -58,7 +58,8 @@ object AskQuery {
     fun matches(items: List<StockItem>, text: String, limit: Int = 5): List<StockItem> {
         val term = parse(text)
         if (term.isBlank()) return emptyList()
-        return items.filter { it.matchesSearch(term) }.take(limit)
+        // Lazy: stops at the first [limit] hits instead of testing every article on each keystroke.
+        return items.asSequence().filter { it.matchesSearch(term) }.take(limit).toList()
     }
 }
 
@@ -70,7 +71,9 @@ object AskQuery {
     var text by rememberSaveable { mutableStateOf("") }
     val items = model.ui.items
     val term = AskQuery.parse(text)
-    val found = remember(items, text) { AskQuery.matches(items, text) }
+    // Matching waits for a pause in typing (clearing is immediate), like the Articoli search.
+    val typed by produceState(text, text) { if (text.isNotBlank()) kotlinx.coroutines.delay(120); value = text }
+    val found = remember(items, typed) { AskQuery.matches(items, typed) }
     val speech = remember(context) {
         Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)

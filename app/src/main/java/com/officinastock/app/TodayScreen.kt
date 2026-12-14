@@ -111,7 +111,8 @@ object TodayTasks {
         blob(Color(0x478CBE28), Offset(size.width * 1.05f, size.height * .3f), 210.dp.toPx())
         blob(Color(0x593C46A0), Offset(size.width * .3f, size.height * .95f), 250.dp.toPx())
     }) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, top = 22.dp, end = 20.dp, bottom = 20.dp),
+    // imePadding: on Android 15+ (edge-to-edge) the keyboard would otherwise cover the «Cerca o chiedi» matches.
+    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(start = 20.dp, top = 22.dp, end = 20.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
             Row(verticalAlignment = Alignment.Top) {
@@ -243,8 +244,10 @@ object TodayTasks {
 /** Hero of Oggi: share of articles above their minimum, with one thin ring that grows from 0 the first time it shows. */
 @Composable private fun HealthHero(health: Float?, critical: Int, onClick: () -> Unit) {
     val shape = RoundedCornerShape(26.dp)
-    val shown = remember { Animatable(0f) }
-    LaunchedEffect(health) { shown.animateTo(health ?: 0f, tween(1200)) }
+    // The fill plays once: scrolling the card away and back starts from the value already shown.
+    val played = rememberSaveable { mutableStateOf(false) }
+    val shown = remember { Animatable(if (played.value) health ?: 0f else 0f) }
+    LaunchedEffect(health) { shown.animateTo(health ?: 0f, tween(1200)); played.value = true }
     val track = Hairline.copy(alpha = .10f)
     val ring = Mint
     Row(Modifier.fillMaxWidth().todayGlass(shape).clip(shape).clickable(onClickLabel = "Apri le scorte", onClick = onClick).padding(start = 20.dp, top = 18.dp, end = 18.dp, bottom = 18.dp),
@@ -282,7 +285,8 @@ object TodayTasks {
         }
         Spacer(Modifier.height(8.dp))
         Spacer(Modifier.weight(1f))
-        Text(value, fontFamily = Display, fontSize = 30.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1)
+        Text(value, fontFamily = Display, fontSize = if (value.length > 4) 22.sp else 30.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1,
+            overflow = TextOverflow.Ellipsis)
         Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
         Text(subtitle, color = TextSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
@@ -357,6 +361,7 @@ private fun teamStatus(team: TeamSyncStatus): Pair<String, Boolean> {
         team.conflicts.isNotEmpty() -> "${team.conflicts.size} ${if (team.conflicts.size == 1) "conflitto" else "conflitti"} da rivedere"
         central -> "Telefono centrale · ${team.peers.size} ${if (team.peers.size == 1) "satellite" else "satelliti"}"
         team.pending > 0 -> "Satellite ${team.letter} · ${team.pending} ${if (team.pending == 1) "modifica" else "modifiche"} da inviare"
+        stale -> if (team.lastSync == 0L) "Satellite ${team.letter} · mai sincronizzato" else "Satellite ${team.letter} · ultimo scambio ${ago(team.lastSync)}"
         else -> "Satellite ${team.letter} · tutto inviato"
     }
     return text to warn

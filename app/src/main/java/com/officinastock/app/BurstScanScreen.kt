@@ -120,12 +120,13 @@ import kotlinx.coroutines.delay
         if (granted) BurstCamera(torch) { raw ->
             if (gate.accept(raw, SystemClock.elapsedRealtime())) model.handleScannedCode(raw)
         } else ScanPermissionPrompt(Modifier.align(Alignment.Center)) { askCamera.launch(Manifest.permission.CAMERA) }
-        val frame = when (flash) { true -> Mint; false -> Danger; null -> Mint }
+        // Over the camera the frame keeps the bright lime in both themes (the light-theme green is too dark on video).
+        val frame = when (flash) { true -> ScanLime; false -> Danger; null -> ScanLime }
         ScanFrame(Modifier.align(Alignment.Center).offset(y = (-90).dp), frame, if (flash == null) 4.dp else 6.dp)
         if (flash != null) Surface(color = frame, shape = RoundedCornerShape(18.dp),
             modifier = Modifier.align(Alignment.Center).offset(y = (-226).dp)) {
             Text(if (flash == true) "${item?.sku ?: "Etichetta"} letto" else "Non valido",
-                color = if (flash == true) OnMint else Color(0xFF07121F), fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                color = Color(0xFF0A0B0D), fontWeight = FontWeight.Bold, fontSize = 14.sp,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
         }
         Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -168,7 +169,8 @@ import kotlinx.coroutines.delay
                                 Icon(Icons.Outlined.Remove, "Uno in meno", modifier = Modifier.size(28.dp))
                             }
                             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(amount(qty), fontFamily = Display, fontSize = 36.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                                Text(amount(qty), fontFamily = Display, fontSize = if (amount(qty).length > 4) 26.sp else 36.sp, fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("di ${amount(max)} ${item.unit} disponibili · ${item.sku}", fontSize = 12.sp, textAlign = TextAlign.Center,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (item.lowStock) Amber else TextSecondary)
                             }
@@ -244,7 +246,8 @@ private val ScanScrim = Color(0xFF0A0B0D).copy(alpha = .6f)
 }
 
 /** Four lime corners that gently breathe and a Sky laser sweeping up and down; both still when animations are off. */
-@Composable internal fun ScanFrame(modifier: Modifier = Modifier, color: Color = Mint, stroke: Dp = 4.dp) {
+internal val ScanLime = Color(0xFFC8FF3E)
+@Composable internal fun ScanFrame(modifier: Modifier = Modifier, color: Color = ScanLime, stroke: Dp = 4.dp) {
     val motion = rememberScanMotion()
     val laser = Sky
     val t: State<Float> = if (motion) rememberInfiniteTransition(label = "scan").animateFloat(0f, 1f,
