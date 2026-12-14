@@ -68,7 +68,7 @@ class AppTourDeviceTest {
     private fun waitFor(what: String, timeoutMs: Long = 30_000, condition: () -> Boolean) {
         val end = System.currentTimeMillis() + timeoutMs
         while (!condition()) {
-            assertTrue("Tempo scaduto: $what", System.currentTimeMillis() < end)
+            assertTrue("Tempo scaduto: $what. Sullo schermo: " + runCatching { visibleWords().joinToString(" | ") }.getOrDefault("?"), System.currentTimeMillis() < end)
             compose.mainClock.advanceTimeBy(100); Thread.sleep(50)
         }
     }
