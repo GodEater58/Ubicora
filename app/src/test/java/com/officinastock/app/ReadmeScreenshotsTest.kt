@@ -127,6 +127,9 @@ class ReadmeScreenshotsTest {
 
             shot("mappa",model,frozen=true) { tab("Mappa") }
             shot("mappa_dove",model,frozen=true) { model.showItemOnMap(pictured.id) }
+            // 4.29: the same article in the 3D view (a read-only view of the plan).
+            shot("mappa_3d",model,frozen=true) { compose.onNodeWithText("3D").performClick() }
+            runCatching { compose.onNodeWithText("Torna a 2D").performClick() }; settle(model,frozen=true)
             model.consumeMapFind(); settle(model,frozen=true)
             // The shelf holding the most articles, seen from the front.
             val shelfId=located.groupBy { it.placementId!! }.maxByOrNull { it.value.size }?.key

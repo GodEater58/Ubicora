@@ -1,0 +1,276 @@
+package com.officinastock.app
+
+import android.graphics.Paint as AndroidPaint
+import android.graphics.Typeface
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.sp
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+
+/** Pure perspective camera for the read-only 3D map: metres in (z up), pixels and a depth out. */
+object Map3DProjection {
+    const val WALL_HEIGHT_M = 2.4f
+    const val PITCH_MIN = 25f
+    const val PITCH_MAX = 80f
+    const val ZOOM_MIN = .6f
+    const val ZOOM_MAX = 3f
+
+    /** [depth] grows towards the viewer: draw ascending for back-to-front. */
+    data class Point(val x: Float, val y: Float, val depth: Float)
+
+    class Camera internal constructor(
+        private val centreX: Float, private val centreY: Float,
+        yawDeg: Float, pitchDeg: Float,
+        /** Pixels per metre at the room centre. */
+        val pxPerMetre: Float,
+        private val distance: Float, private val originX: Float, private val originY: Float
+    ) {
+        private val cosYaw = cos(Math.toRadians(yawDeg.toDouble())).toFloat()
+        private val sinYaw = sin(Math.toRadians(yawDeg.toDouble())).toFloat()
+        private val cosPitch = cos(Math.toRadians(pitchDeg.toDouble())).toFloat()
+        private val sinPitch = sin(Math.toRadians(pitchDeg.toDouble())).toFloat()
+
+        fun project(xM: Float, yM: Float, zM: Float): Point {
+            val dx = xM - centreX; val dy = yM - centreY
+            val rx = dx * cosYaw - dy * sinYaw
+            val ry = dx * sinYaw + dy * cosYaw
+            val up = zM * cosPitch - ry * sinPitch
+            val towards = ry * cosPitch + zM * sinPitch
+            // The floor on the denominator keeps a point behind the lens from flipping the picture.
+            val f = distance / (distance - towards).coerceAtLeast(distance * .1f)
+            return Point(originX + rx * pxPerMetre * f, originY - up * pxPerMetre * f, towards)
+        }
+
+        /** Positive when a vertical face with this outward world normal looks at the viewer. */
+        fun facing(nx: Float, ny: Float): Float = (nx * sinYaw + ny * cosYaw) * cosPitch
+        /** Sideways component of the normal on screen, for shading. */
+        fun lateral(nx: Float, ny: Float): Float = nx * cosYaw - ny * sinYaw
+    }
+
+    fun camera(roomW: Float, roomH: Float, yawDeg: Float, pitchDeg: Float, zoom: Float, canvasW: Float, canvasH: Float): Camera {
+        val w = roomW.coerceAtLeast(.5f); val h = roomH.coerceAtLeast(.5f)
+        val radius = hypot(w, h) / 2f
+        val side = minOf(canvasW, canvasH).coerceAtLeast(1f)
+        val px = side / (2f * radius) * .8f * zoom.coerceIn(ZOOM_MIN, ZOOM_MAX)
+        return Camera(w / 2f, h / 2f, yawDeg, pitchDeg.coerceIn(1f, 90f), px, 3f * radius + WALL_HEIGHT_M, canvasW / 2f, canvasH / 2f)
+    }
+
+    fun project(xM: Float, yM: Float, zM: Float, roomW: Float, roomH: Float, yawDeg: Float, pitchDeg: Float,
+                zoom: Float, canvasW: Float, canvasH: Float): Point =
+        camera(roomW, roomH, yawDeg, pitchDeg, zoom, canvasW, canvasH).project(xM, yM, zM)
+
+    /** Doors, gates and corridors are flat on the floor (0), columns reach the ceiling, shelves grow with their levels. */
+    fun boxHeightM(kind: String, levels: Int): Float = when (kind) {
+        "Colonna" -> WALL_HEIGHT_M
+        "Corridoio", "Porta", "Cancello" -> 0f
+        else -> (levels.coerceAtLeast(1) * .9f).coerceIn(.6f, WALL_HEIGHT_M)
+    }
+}
+
+private val Floor3d = Color(0xFF16181B)
+private val Lime3d = Color(0xFFC8FF3E)
+private val Cyan3d = Color(0xFF3DF5FF)
+private val WallTint = Color(0xFFDCE8F1)
+private val Neutral3d = Color(0xFF3B424B)
+private val Column3d = Color(0xFF59646E)
+private val Door3d = Color(0xFF8B6B4A)
+private const val BEAM_M = 2.5f
+
+private class Layer3d(val depth: Float, val draw: DrawScope.() -> Unit)
+private class Label3d(val text: String, val x: Float, val y: Float, val topWidth: Float, val depth: Float, val lit: Boolean)
+
+private fun Color.shade(f: Float): Color =
+    Color((red * f).coerceIn(0f, 1f), (green * f).coerceIn(0f, 1f), (blue * f).coerceIn(0f, 1f), alpha)
+
+private fun corners3d(p: Placement): List<PointMetres> {
+    val t = Math.toRadians(p.rotation.toDouble()); val c = cos(t).toFloat(); val s = sin(t).toFloat()
+    val hw = p.width / 2f; val hd = p.depth / 2f
+    return listOf(-hw to -hd, hw to -hd, hw to hd, -hw to hd).map { (lx, ly) -> PointMetres(p.x + lx * c - ly * s, p.y + lx * s + ly * c) }
+}
+// Outward normals of the edges c0-c1, c1-c2, c2-c3, c3-c0 in the placement's own axes.
+private val LOCAL_NORMALS = listOf(0f to -1f, 1f to 0f, 0f to 1f, -1f to 0f)
+
+private fun quad(a: Map3DProjection.Point, b: Map3DProjection.Point, c: Map3DProjection.Point, d: Map3DProjection.Point): Path =
+    Path().apply { moveTo(a.x, a.y); lineTo(b.x, b.y); lineTo(c.x, c.y); lineTo(d.x, d.y); close() }
+
+/** Read-only 3D view: drag turns and tilts, pinch zooms. It never edits and has no tap targets. */
+@Composable
+fun Map3DView(
+    placements: List<Placement>,
+    walls: List<Wall>,
+    roomWidth: Float,
+    roomHeight: Float,
+    litIds: Set<Long>,
+    walk: List<PointMetres>?,
+    motion: Boolean,
+    modifier: Modifier = Modifier
+) {
+    var yaw by remember { mutableFloatStateOf(20f) }
+    var pitch by remember { mutableFloatStateOf(55f) }
+    var zoom by remember { mutableFloatStateOf(1f) }
+    val density = LocalDensity.current
+    val labelPx = with(density) { 12.sp.toPx() }
+    val labelPaint = remember(labelPx) {
+        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            textSize = labelPx; color = android.graphics.Color.WHITE
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); textAlign = AndroidPaint.Align.CENTER
+            setShadowLayer(4f, 0f, 1f, android.graphics.Color.argb(220, 7, 18, 31))
+        }
+    }
+    // Static when the system animations are off; the State is read only while drawing.
+    val pulse: State<Float>? = if (litIds.isNotEmpty() && motion) rememberInfiniteTransition(label = "beam3d").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(1800, easing = LinearEasing), RepeatMode.Restart), label = "beam3dPulse") else null
+
+    Canvas(modifier.fillMaxSize().pointerInput(Unit) {
+        detectTransformGestures { _, pan, zoomChange, _ ->
+            yaw = (yaw + pan.x * .4f) % 360f
+            pitch = (pitch + pan.y * .2f).coerceIn(Map3DProjection.PITCH_MIN, Map3DProjection.PITCH_MAX)
+            zoom = (zoom * zoomChange).coerceIn(Map3DProjection.ZOOM_MIN, Map3DProjection.ZOOM_MAX)
+        }
+    }) {
+        drawRect(Brush.verticalGradient(listOf(Color(0xFF0B0C0E), Color(0xFF131518))))
+        val w = size.width; val h = size.height
+        if (w < 2f || h < 2f) return@Canvas
+        val rw = roomWidth.coerceAtLeast(.5f); val rh = roomHeight.coerceAtLeast(.5f)
+        val cam = Map3DProjection.camera(rw, rh, yaw, pitch, zoom, w, h)
+        val dimming = litIds.isNotEmpty()
+
+        // Floor, faint grid and outline.
+        drawPath(quad(cam.project(0f, 0f, 0f), cam.project(rw, 0f, 0f), cam.project(rw, rh, 0f), cam.project(0f, rh, 0f)), Floor3d)
+        val step = maxOf(1f, kotlin.math.ceil(maxOf(rw, rh) / 40f))
+        for (i in 0..(rw / step).toInt()) {
+            val a = cam.project(i * step, 0f, 0f); val b = cam.project(i * step, rh, 0f)
+            drawLine(Color.White.copy(alpha = .05f), Offset(a.x, a.y), Offset(b.x, b.y), strokeWidth = 1f)
+        }
+        for (i in 0..(rh / step).toInt()) {
+            val a = cam.project(0f, i * step, 0f); val b = cam.project(rw, i * step, 0f)
+            drawLine(Color.White.copy(alpha = .05f), Offset(a.x, a.y), Offset(b.x, b.y), strokeWidth = 1f)
+        }
+        drawPath(quad(cam.project(0f, 0f, 0f), cam.project(rw, 0f, 0f), cam.project(rw, rh, 0f), cam.project(0f, rh, 0f)),
+            Color.White.copy(alpha = .23f), style = Stroke(width = 1.3f))
+
+        // Flat things (corridors, doors, gates) sit on the floor, under everything else.
+        for (p in placements) {
+            if (Map3DProjection.boxHeightM(p.kind, p.levels) > 0f) continue
+            val c = corners3d(p).map { cam.project(it.x, it.y, .01f) }
+            val colour = if (p.kind == "Corridoio") Color(0xFF2DDEB3).copy(alpha = .14f) else Door3d
+            drawPath(quad(c[0], c[1], c[2], c[3]), colour)
+        }
+
+        // The walk glows on the floor.
+        if (walk != null && walk.size >= 2) {
+            val path = Path()
+            walk.forEachIndexed { i, pt ->
+                val s = cam.project(pt.x, pt.y, .02f)
+                if (i == 0) path.moveTo(s.x, s.y) else path.lineTo(s.x, s.y)
+            }
+            drawPath(path, Cyan3d.copy(alpha = .18f), style = Stroke(width = 10f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(path, Cyan3d, style = Stroke(width = 3.5f, cap = StrokeCap.Round, join = StrokeJoin.Round,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))))
+        }
+
+        val layers = ArrayList<Layer3d>()
+        val labels = ArrayList<Label3d>()
+        val beams = ArrayList<Triple<Map3DProjection.Point, Map3DProjection.Point, Float>>()
+
+        for (wall in walls) {
+            val a = cam.project(wall.x1, wall.y1, 0f); val b = cam.project(wall.x2, wall.y2, 0f)
+            val c = cam.project(wall.x2, wall.y2, Map3DProjection.WALL_HEIGHT_M); val d = cam.project(wall.x1, wall.y1, Map3DProjection.WALL_HEIGHT_M)
+            val mid = cam.project((wall.x1 + wall.x2) / 2f, (wall.y1 + wall.y2) / 2f, Map3DProjection.WALL_HEIGHT_M / 2f)
+            layers.add(Layer3d(mid.depth) {
+                drawPath(quad(a, b, c, d), WallTint.copy(alpha = .10f))
+                drawLine(WallTint.copy(alpha = .85f), Offset(d.x, d.y), Offset(c.x, c.y), strokeWidth = 2f, cap = StrokeCap.Round)
+                drawLine(WallTint.copy(alpha = .35f), Offset(a.x, a.y), Offset(b.x, b.y), strokeWidth = 1f)
+            })
+        }
+
+        for (p in placements) {
+            val height = Map3DProjection.boxHeightM(p.kind, p.levels)
+            if (height <= 0f) continue
+            val lit = p.id in litIds
+            val tone = if (dimming && !lit) .55f else 1f
+            val base = when { lit -> Lime3d; p.kind == "Colonna" -> Column3d; else -> Neutral3d }
+            val corners = corners3d(p)
+            val top = corners.map { cam.project(it.x, it.y, height) }
+            val bottom = corners.map { cam.project(it.x, it.y, 0f) }
+            val centreTop = cam.project(p.x, p.y, height)
+            val t = Math.toRadians(p.rotation.toDouble()); val rc = cos(t).toFloat(); val rs = sin(t).toFloat()
+            layers.add(Layer3d(cam.project(p.x, p.y, height / 2f).depth) {
+                for (i in 0..3) {
+                    val j = (i + 1) % 4
+                    val (lx, ly) = LOCAL_NORMALS[i]
+                    val nx = lx * rc - ly * rs; val ny = lx * rs + ly * rc
+                    if (cam.facing(nx, ny) <= 0f) continue
+                    val side = (if (lit) .62f else .55f) + .2f * cam.lateral(nx, ny)
+                    drawPath(quad(bottom[i], bottom[j], top[j], top[i]), base.shade(side.coerceIn(.3f, .9f) * tone))
+                }
+                val topPath = quad(top[0], top[1], top[2], top[3])
+                drawPath(topPath, base.shade(if (lit) 1f else 1.25f).shade(tone))
+                drawPath(topPath, Color.White.copy(alpha = .22f), style = Stroke(width = 1f))
+            })
+            if (p.holdsStock || lit) {
+                val text = p.label.ifBlank { p.kind }
+                labels.add(Label3d(text, centreTop.x, centreTop.y, top.maxOf { it.x } - top.minOf { it.x }, centreTop.depth, lit))
+            }
+            if (lit) beams.add(Triple(centreTop, cam.project(p.x, p.y, height + BEAM_M), minOf(p.width, p.depth) * cam.pxPerMetre * .6f))
+        }
+
+        // Back to front: the lower depth is the farther one.
+        for (l in layers.sortedBy { it.depth }) l.draw(this)
+
+        // Soft vertical beam over the found shelf: halo, beam, core; pulses unless animations are off.
+        val alpha = pulse?.value?.let { .55f + .4f * (.5f - .5f * cos(it * 2f * Math.PI.toFloat())) } ?: .75f
+        for ((foot, tip, beamW) in beams) {
+            val beamH = foot.y - tip.y
+            if (beamW <= 0f || beamH <= 1f) continue
+            for ((wf, af) in listOf(1.9f to .18f, 1f to .38f, .3f to .9f)) {
+                val bw = beamW * wf
+                drawRect(Brush.verticalGradient(listOf(Color.Transparent, Lime3d.copy(alpha = alpha * af * .35f), Lime3d.copy(alpha = alpha * af)),
+                    startY = tip.y, endY = foot.y), topLeft = Offset(foot.x - bw / 2f, tip.y), size = androidx.compose.ui.geometry.Size(bw, beamH))
+            }
+        }
+
+        // Names above the boxes: only where they fit, nearest first, never over another name.
+        val placed = ArrayList<Rect>()
+        val lineH = labelPx * 1.3f
+        for (l in labels.sortedWith(compareBy<Label3d> { !it.lit }.thenByDescending { it.depth })) {
+            labelPaint.color = if (l.lit) android.graphics.Color.rgb(200, 255, 62) else android.graphics.Color.WHITE
+            val textW = labelPaint.measureText(l.text)
+            if (!l.lit && l.topWidth < textW) continue
+            val box = Rect(l.x - textW / 2f, l.y - lineH - 6f, l.x + textW / 2f, l.y - 6f)
+            if (placed.any { it.overlaps(box) }) continue
+            placed.add(box)
+            drawIntoCanvas { cv -> cv.nativeCanvas.drawText(l.text, l.x, box.bottom - labelPx * .3f, labelPaint) }
+        }
+    }
+}
