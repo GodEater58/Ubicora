@@ -59,7 +59,9 @@ object MapSearch {
 }
 
 /** Walk on the plan from the entrance to a structure: a hint drawn on the plan, not turn-by-turn directions. */
-data class MapWalk(val from: Placement, val path: List<PointMetres>, val to: Placement) {
+data class MapWalk(val from: Placement, val path: List<PointMetres>, val to: Placement,
+    /** 4.29.1: false for the right-angled hint drawn when no real way was found (it ignores walls). */
+    val routed: Boolean = true) {
     /** 4.20.1: where the walk starts: the middle of the opening of [from]. */
     val start: PointMetres get() = path.first()
     /** Length of the drawn path, in metres. */
@@ -79,7 +81,8 @@ object MapRoute {
     /** "12 m · ≈ 16 passi": one decimal under 10 m, whole metres above; null when there is no usable path. */
     fun distanceText(walk: MapWalk?): String? {
         val m = walk?.metres ?: return null
-        if (!m.isFinite() || walk.path.size < 2) return null
+        // A hint that ignores the walls has no real length: better no number than a wrong one.
+        if (!walk.routed || !m.isFinite() || walk.path.size < 2) return null
         val shown = if (m < 10f) String.format(Locale.ITALY, "%.1f", m) else m.roundToInt().toString()
         return "$shown m · ≈ ${steps(m)} passi"
     }
@@ -101,10 +104,28 @@ object MapRoute {
              roomWidth: Float = 0f, roomHeight: Float = 0f): MapWalk? {
         val door = entrance(placements, target) ?: return null
         val start = PlanGeometry.passageMid(door)
-        val end = PointMetres(target.x, target.y)
+        val centre = PointMetres(target.x, target.y)
         val others = placements.filter { it.id != target.id }
-        val routed = if (roomWidth > 0f && roomHeight > 0f) MapPath.find(start, end, others, walls, roomWidth, roomHeight) else null
-        return MapWalk(door, routed ?: listOf(start, PickRoute.elbow(start, end, others), end), target)
+        if (roomWidth > 0f && roomHeight > 0f) {
+            // 4.29.1: the walk ends where you stand to take the article, in front of the side facing the way in,
+            // not in the middle of the shelf; the centre stays as the last resort.
+            for (front in accessPoints(target, start, others, walls, roomWidth, roomHeight) + centre)
+                MapPath.find(start, front, others, walls, roomWidth, roomHeight)?.let { return MapWalk(door, it, target) }
+        }
+        return MapWalk(door, listOf(start, PickRoute.elbow(start, centre, others), centre), target, routed = false)
+    }
+
+    /** Points 35 cm in front of each side of [target], free and inside the room, nearest to [from] first. */
+    fun accessPoints(target: Placement, from: PointMetres, others: List<Placement>, walls: List<Wall>,
+                     roomWidth: Float, roomHeight: Float): List<PointMetres> {
+        val t = Math.toRadians(target.rotation.toDouble()); val c = kotlin.math.cos(t).toFloat(); val sn = kotlin.math.sin(t).toFloat()
+        val gap = .35f
+        return listOf(0f to -(target.depth / 2f + gap), (target.width / 2f + gap) to 0f, 0f to (target.depth / 2f + gap), -(target.width / 2f + gap) to 0f)
+            .map { (lx, ly) -> PointMetres(target.x + lx * c - ly * sn, target.y + lx * sn + ly * c) }
+            .filter { p -> p.x in 0f..roomWidth && p.y in 0f..roomHeight &&
+                others.none { o -> o.kind != "Corridoio" && !PlacementKinds.isPassage(o.kind) && PlanGeometry.contains(p, o, MapPath.CLEARANCE) } &&
+                walls.none { w -> PlanGeometry.distanceToWall(p, w) < MapPath.CLEARANCE + .1f } }
+            .sortedBy { kotlin.math.hypot(it.x - from.x, it.y - from.y) }
     }
 
     /** "Scaffale sc2 · Ripiano 2 · Posizione 1": where the article is, in full words. */
@@ -236,7 +257,9 @@ object MapPath {
         fun cellOf(p: PointMetres) = (p.x / cell).toInt().coerceIn(0, cols - 1) to (p.y / cell).toInt().coerceIn(0, rows - 1)
         val (sc, sr) = cellOf(start); val (ec, er) = cellOf(end)
         val s = sr * cols + sc; val e = er * cols + ec
-        // The start lies on the opening and the end inside the target: they are always walkable.
+        // The start lies on the opening and the end inside the target: they are always walkable. The cells right
+        // around the opening too (4.29.1): a door set in a wall is closer to it than the clearance.
+        for (dr in -1..1) for (dc in -1..1) { val c = sc + dc; val r = sr + dr; if (c in 0 until cols && r in 0 until rows) blocked[r * cols + c] = false }
         blocked[s] = false; blocked[e] = false
         // The target itself is not an obstacle (it is excluded from [placements]), so the cells around its centre are free.
         val cost = FloatArray(cols * rows) { Float.MAX_VALUE }
@@ -270,7 +293,7 @@ object MapPath {
         // Straighten: from each point, go to the farthest one in plain sight.
         fun clear(a: PointMetres, b: PointMetres): Boolean {
             val len = kotlin.math.hypot(b.x - a.x, b.y - a.y)
-            val n = (len / (cell / 3f)).toInt().coerceAtLeast(1)
+            val n = (len / (cell / 4f)).toInt().coerceAtLeast(1)   // fine enough not to clip a blocked corner between samples
             for (k in 0..n) {
                 val t = k / n.toFloat()
                 val (c, r) = cellOf(PointMetres(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t))

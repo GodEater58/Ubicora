@@ -99,7 +99,8 @@ class MainActivity: FragmentActivity() {
         UiPrefs.init(this)
         if(savedInstanceState==null) readTagIntent(intent)
         // 4.27.1: the error of the last closing, shown once with «Copia» (screenshots may be blocked).
-        if(savedInstanceState==null) CrashLog.take(this)?.let { report ->
+        // Not only on a cold start: after a crash Android often restores the activity from saved state.
+        CrashLog.take(this)?.let { report ->
             android.app.AlertDialog.Builder(this).setTitle("Ubicora si era chiusa per un errore")
                 .setMessage("Copia il testo e mandalo a chi segue l'app.\n\n"+report.take(1500))
                 .setPositiveButton("Copia") { _,_ ->

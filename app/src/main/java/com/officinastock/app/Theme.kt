@@ -20,8 +20,8 @@ val Surface2: Color get() = pick(0xFF2C2C2E, 0xFFE5E5EA)
 val Mint: Color get() = pick(0xFFC8FF3E, 0xFF3D7A00)
 val Sky: Color get() = pick(0xFF64D2FF, 0xFF0A6FB3)
 val TextPrimary: Color get() = pick(0xFFF5F5F7, 0xFF1C1C1E)
-val TextSecondary: Color get() = pick(0xFF98989F, 0xFF6C6C70)
-val Amber: Color get() = pick(0xFFFFB547, 0xFFA45F0A)
+val TextSecondary: Color get() = pick(0xFF98989F, 0xFF5E5E63)
+val Amber: Color get() = pick(0xFFFFB547, 0xFF955405)
 val Danger: Color get() = pick(0xFFFF6961, 0xFFC4353C)
 /**
  * 4.28 «Nucleo»: titles and big numbers in Unbounded (one weight: wide letters need no bold), everything else in Manrope.
