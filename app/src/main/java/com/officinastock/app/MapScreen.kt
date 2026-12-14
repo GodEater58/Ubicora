@@ -265,6 +265,9 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
         infiniteRepeatable(tween(1800,easing=LinearEasing),RepeatMode.Restart),label="radar") else null
     // 4.27: the other structures fade out while searching instead of switching off at once.
     val dimState=animateFloatAsState(if(dimming) 1f else 0f,tween(if(motion) 350 else 0),label="dim")
+    // What was lit last: while the fade runs back after the search closes, that shelf must not flash dim first.
+    val fadeFrom=remember(warehouse.id){ arrayOf<Set<Long>>(emptySet()) }
+    if(lit.isNotEmpty()) fadeFrom[0]=lit
     val pdfLauncher=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         if(uri!=null) scope.launch {
             val failure=withContext(Dispatchers.IO) { runCatching {
@@ -655,7 +658,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                         val items=mapItems[f.id].orEmpty()
                         val isLit=f.id in lit
                         // The door where the walk starts stays visible. fadeT also runs back to 0 once the search is closed.
-                        val fadeT=if(!isLit && f.id!=walk?.from?.id) dimState.value else 0f
+                        val fadeT=if(f.id !in (if(dimming) lit else fadeFrom[0]) && f.id!=walk?.from?.id) dimState.value else 0f
                         val faded=fadeT>.5f
                         val base=when {
                             isLit -> Color(0xFF4A3A1A)
