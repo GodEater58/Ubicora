@@ -11,7 +11,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -80,8 +83,9 @@ object Map3DProjection {
     fun camera(roomW: Float, roomH: Float, yawDeg: Float, pitchDeg: Float, zoom: Float, canvasW: Float, canvasH: Float): Camera {
         val w = roomW.coerceAtLeast(.5f); val h = roomH.coerceAtLeast(.5f)
         val radius = hypot(w, h) / 2f
-        val side = minOf(canvasW, canvasH).coerceAtLeast(1f)
-        val px = side / (2f * radius) * .8f * zoom.coerceIn(ZOOM_MIN, ZOOM_MAX)
+        // The tilted room is about half as tall as it is wide on screen: let the height count less, so it fills the view.
+        val fit = minOf(canvasW.coerceAtLeast(1f) / (2f * radius), canvasH.coerceAtLeast(1f) / (1.3f * radius))
+        val px = fit * 1.05f * zoom.coerceIn(ZOOM_MIN, ZOOM_MAX)
         return Camera(w / 2f, h / 2f, yawDeg, pitchDeg.coerceIn(1f, 90f), px, 3f * radius + WALL_HEIGHT_M, canvasW / 2f, canvasH / 2f)
     }
 
@@ -101,10 +105,10 @@ private val Floor3d = Color(0xFF16181B)
 private val Lime3d = Color(0xFFC8FF3E)
 private val Cyan3d = Color(0xFF3DF5FF)
 private val WallTint = Color(0xFFDCE8F1)
-private val Neutral3d = Color(0xFF3B424B)
+private val Neutral3d = Color(0xFF4A525C)
 private val Column3d = Color(0xFF59646E)
 private val Door3d = Color(0xFF8B6B4A)
-private const val BEAM_M = 2.5f
+private const val BEAM_M = 4f
 
 private class Layer3d(val depth: Float, val draw: DrawScope.() -> Unit)
 private class Label3d(val text: String, val x: Float, val y: Float, val topWidth: Float, val depth: Float, val lit: Boolean)
@@ -135,8 +139,19 @@ fun Map3DView(
     motion: Boolean,
     modifier: Modifier = Modifier
 ) {
-    var yaw by remember { mutableFloatStateOf(20f) }
-    var pitch by remember { mutableFloatStateOf(55f) }
+    var yaw by remember { mutableFloatStateOf(if (motion) -40f else 25f) }
+    var pitch by remember { mutableFloatStateOf(50f) }
+    var touched by remember { mutableStateOf(false) }
+    // Opening sweep, then a slow orbit that stops at the first touch (never with animations off).
+    LaunchedEffect(motion) {
+        if (!motion) return@LaunchedEffect
+        // The infinite-animation variant lets UI tests (and the screenshot run) stop the orbit instead of waiting forever.
+        val start = withInfiniteAnimationFrameNanos { it }
+        while (!touched) withInfiniteAnimationFrameNanos { now ->
+            val t = (now - start) / 1_000_000_000f
+            yaw = if (t < 1.6f) -40f + 65f * (1f - (1f - t / 1.6f).let { it * it * it }) else 25f + (t - 1.6f) * 4f
+        }
+    }
     var zoom by remember { mutableFloatStateOf(1f) }
     val density = LocalDensity.current
     val labelPx = with(density) { 12.sp.toPx() }
@@ -153,6 +168,7 @@ fun Map3DView(
 
     Canvas(modifier.fillMaxSize().pointerInput(Unit) {
         detectTransformGestures { _, pan, zoomChange, _ ->
+            touched = true
             yaw = (yaw + pan.x * .4f) % 360f
             pitch = (pitch + pan.y * .2f).coerceIn(Map3DProjection.PITCH_MIN, Map3DProjection.PITCH_MAX)
             zoom = (zoom * zoomChange).coerceIn(Map3DProjection.ZOOM_MIN, Map3DProjection.ZOOM_MAX)
@@ -166,7 +182,10 @@ fun Map3DView(
         val dimming = litIds.isNotEmpty()
 
         // Floor, faint grid and outline.
-        drawPath(quad(cam.project(0f, 0f, 0f), cam.project(rw, 0f, 0f), cam.project(rw, rh, 0f), cam.project(0f, rh, 0f)), Floor3d)
+        val centre = cam.project(rw / 2f, rh / 2f, 0f)
+        drawPath(quad(cam.project(0f, 0f, 0f), cam.project(rw, 0f, 0f), cam.project(rw, rh, 0f), cam.project(0f, rh, 0f)),
+            Brush.radialGradient(listOf(Color(0xFF20242A), Floor3d, Color(0xFF101215)), center = Offset(centre.x, centre.y),
+                radius = (maxOf(rw, rh) * cam.pxPerMetre * .75f).coerceAtLeast(1f)))
         val step = maxOf(1f, kotlin.math.ceil(maxOf(rw, rh) / 40f))
         for (i in 0..(rw / step).toInt()) {
             val a = cam.project(i * step, 0f, 0f); val b = cam.project(i * step, rh, 0f)
@@ -187,6 +206,18 @@ fun Map3DView(
             drawPath(quad(c[0], c[1], c[2], c[3]), colour)
         }
 
+        // Soft contact shadows, and a pool of lime light under what was found.
+        for (p in placements) {
+            if (Map3DProjection.boxHeightM(p.kind, p.levels) <= 0f) continue
+            val c = corners3d(p).map { cam.project(it.x + .18f, it.y + .18f, 0f) }
+            drawPath(quad(c[0], c[1], c[2], c[3]), Color.Black.copy(alpha = .38f))
+            if (p.id in litIds) {
+                val f = cam.project(p.x, p.y, 0f)
+                val r = (maxOf(p.width, p.depth) * 1.6f + 1.2f) * cam.pxPerMetre
+                if (r > 1f) drawCircle(Brush.radialGradient(listOf(Lime3d.copy(alpha = .38f), Color.Transparent), center = Offset(f.x, f.y), radius = r),
+                    radius = r, center = Offset(f.x, f.y))
+            }
+        }
         // The walk glows on the floor.
         if (walk != null && walk.size >= 2) {
             val path = Path()
@@ -235,14 +266,18 @@ fun Map3DView(
                     drawPath(quad(bottom[i], bottom[j], top[j], top[i]), base.shade(side.coerceIn(.3f, .9f) * tone))
                 }
                 val topPath = quad(top[0], top[1], top[2], top[3])
-                drawPath(topPath, base.shade(if (lit) 1f else 1.25f).shade(tone))
-                drawPath(topPath, Color.White.copy(alpha = .22f), style = Stroke(width = 1f))
+                drawPath(topPath, base.shade(if (lit) 1f else 1.35f).shade(tone))
+                // Lit edges: a bright rim on the top and on the vertical corners facing us read as a solid object.
+                drawPath(topPath, (if (lit) Color.White else Color.White.copy(alpha = .38f * tone)), style = Stroke(width = if (lit) 2f else 1.2f))
+                for (i in 0..3) if (cam.facing(LOCAL_NORMALS[i].first * rc - LOCAL_NORMALS[i].second * rs, LOCAL_NORMALS[i].first * rs + LOCAL_NORMALS[i].second * rc) > 0f ||
+                    cam.facing(LOCAL_NORMALS[(i + 3) % 4].first * rc - LOCAL_NORMALS[(i + 3) % 4].second * rs, LOCAL_NORMALS[(i + 3) % 4].first * rs + LOCAL_NORMALS[(i + 3) % 4].second * rc) > 0f)
+                    drawLine(Color.White.copy(alpha = (if (lit) .5f else .16f) * tone), Offset(bottom[i].x, bottom[i].y), Offset(top[i].x, top[i].y), strokeWidth = 1f)
             })
             if (p.holdsStock || lit) {
                 val text = p.label.ifBlank { p.kind }
                 labels.add(Label3d(text, centreTop.x, centreTop.y, top.maxOf { it.x } - top.minOf { it.x }, centreTop.depth, lit))
             }
-            if (lit) beams.add(Triple(centreTop, cam.project(p.x, p.y, height + BEAM_M), minOf(p.width, p.depth) * cam.pxPerMetre * .6f))
+            if (lit) beams.add(Triple(centreTop, cam.project(p.x, p.y, height + BEAM_M), maxOf(minOf(p.width, p.depth) * cam.pxPerMetre * .8f, 14f)))
         }
 
         // Back to front: the lower depth is the farther one.
@@ -253,7 +288,7 @@ fun Map3DView(
         for ((foot, tip, beamW) in beams) {
             val beamH = foot.y - tip.y
             if (beamW <= 0f || beamH <= 1f) continue
-            for ((wf, af) in listOf(1.9f to .18f, 1f to .38f, .3f to .9f)) {
+            for ((wf, af) in listOf(2.6f to .12f, 1.4f to .26f, .7f to .5f, .18f to 1f)) {
                 val bw = beamW * wf
                 drawRect(Brush.verticalGradient(listOf(Color.Transparent, Lime3d.copy(alpha = alpha * af * .35f), Lime3d.copy(alpha = alpha * af)),
                     startY = tip.y, endY = foot.y), topLeft = Offset(foot.x - bw / 2f, tip.y), size = androidx.compose.ui.geometry.Size(bw, beamH))
@@ -266,7 +301,8 @@ fun Map3DView(
         for (l in labels.sortedWith(compareBy<Label3d> { !it.lit }.thenByDescending { it.depth })) {
             labelPaint.color = if (l.lit) android.graphics.Color.rgb(200, 255, 62) else android.graphics.Color.WHITE
             val textW = labelPaint.measureText(l.text)
-            if (!l.lit && l.topWidth < textW) continue
+            if (!l.lit && l.topWidth * 2.2f < textW) continue
+            labelPaint.alpha = if (l.lit) 255 else 210
             val box = Rect(l.x - textW / 2f, l.y - lineH - 6f, l.x + textW / 2f, l.y - 6f)
             if (placed.any { it.overlaps(box) }) continue
             placed.add(box)

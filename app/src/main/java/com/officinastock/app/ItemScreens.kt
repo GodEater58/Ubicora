@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -283,90 +284,52 @@ private fun EditItemDetailsDialog(
     var askDeleteItem by remember(item.id) { mutableStateOf(false) }
     val itemEdits=model.ui.team.edits.filter { it.itemId==item.id }
     val canConfirm=quantity.replace(',','.').toDoubleOrNull()?.let{it.isFinite() && (if(action=="rettifica") it>=0.0 && it!=item.quantity else it>0.0)}==true&&(action!="prestito"||borrower.isNotBlank())&&(action!="rettifica"||note.trim().length in 3..250)
-    FullScreenPage(item.name,onClose=onDismiss,subtitle="${item.sku} · ${item.category}",action={
+    FullScreenPage(item.name,onClose=onDismiss,action={
         Button(onClick={
             val q=quantity.replace(',','.').toDouble()
             if(action=="prestito") model.lend(item.id,borrower,q)
             else if(action=="rettifica") model.reconcileQuantity(item.id,q,note)
             else model.movement(item.id,if(action=="carico")q else -q,note)
             onDismiss()
-        },enabled=canConfirm,modifier=Modifier.fillMaxWidth().heightIn(min=56.dp)){
+        },enabled=canConfirm,shape=RoundedCornerShape(29.dp),
+            colors=ButtonDefaults.buttonColors(containerColor=Mint,contentColor=OnMint,
+                disabledContainerColor=Hairline.copy(alpha=.12f),disabledContentColor=TextSecondary),
+            modifier=Modifier.fillMaxWidth().height(58.dp)){
             // 4.24 «Vetrina»: the button says what it does, with the quantity.
             val q="${quantity.ifBlank{"0"}} ${item.unit}"
             Text(when(action){ "carico"->"Carica $q"; "prestito"->"Presta $q"; "rettifica"->"Conferma la giacenza"; else->"Preleva $q" },
-                fontFamily=Display,fontSize=18.sp,fontWeight=FontWeight.Bold)
+                fontFamily=Body,fontSize=17.sp,fontWeight=FontWeight.Bold)
         }
     }) {
-            // 4.26: photo and quantity first (they confirm it is the right piece), then the place, then the movement;
-            // the description moves under the movement: who opens the card mostly wants to pick.
-            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
-                if(item.photoFile!=null) ArticleThumbnail(item.photoFile,Modifier.size(72.dp),edge=220)
-                Row(verticalAlignment=Alignment.Bottom) {
-                    Text(amount(item.quantity),fontFamily=Display,fontWeight=FontWeight.Bold,fontSize=48.sp,lineHeight=48.sp,
-                        color=if(item.lowStock) Amber else Mint)
-                    Text("  ${item.unit} disponibili",fontSize=16.sp,color=TextSecondary,modifier=Modifier.padding(bottom=6.dp))
-                }
+            // Nucleo card: photo hero, chips, stock, place, movement, then the article tools in one grouped list.
+            if(item.photoFile!=null) Box(Modifier.fillMaxWidth().aspectRatio(4f/3f).clip(RoundedCornerShape(28.dp))) {
+                ArticleThumbnail(item.photoFile,Modifier.fillMaxSize(),edge=900)
             }
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                ItemChip(item.sku,TextSecondary,Hairline.copy(alpha=.08f),Modifier.weight(1f,fill=false))
+                ItemChip(item.category,Sky,Sky.copy(alpha=.14f),Modifier.weight(1f,fill=false))
+            }
+            if(item.note.isNotBlank()) Text(item.note,fontSize=14.sp,lineHeight=20.sp,color=TextSecondary)
+            ItemStockCard(item)
             val location=placements.firstOrNull{it.id==item.placementId}
-            // 4.26: the place in one row: tap the text to change it, «Mappa» to see it on the plan.
-            Surface(color=PanelBg,shape=RoundedCornerShape(14.dp),modifier=Modifier.fillMaxWidth()) {
-                Row(Modifier.heightIn(min=52.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel="Cambia ubicazione",role=Role.Button){pickingLocation=true}
-                        .heightIn(min=48.dp).padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Place,contentDescription=null,tint=if(location==null) Amber else Sky,modifier=Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(Locations.describe(location,item),color=if(location==null) Amber else TextPrimary,fontWeight=FontWeight.SemiBold,
-                            maxLines=2,overflow=TextOverflow.Ellipsis)
-                    }
-                    if(location!=null) TextButton(onClick={model.showItemOnMap(item.id);onDismiss()},modifier=Modifier.heightIn(min=48.dp)) {
-                        Icon(Icons.Outlined.Map,contentDescription=null,modifier=Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text("Mappa")
-                    }
+            // 4.26: the place in one card: tap it to change it, «Mappa» to see it on the plan.
+            val placeShape=RoundedCornerShape(26.dp)
+            Row(Modifier.fillMaxWidth().heightIn(min=72.dp).clip(placeShape).todayGlass(placeShape)
+                .clickable(onClickLabel="Cambia ubicazione",role=Role.Button){pickingLocation=true}
+                .padding(start=12.dp,end=8.dp,top=8.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                ItemPlaceTile()
+                Spacer(Modifier.width(14.dp))
+                Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Place,contentDescription=null,tint=if(location==null) Amber else Sky,modifier=Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(Locations.describe(location,item),color=if(location==null) Amber else TextPrimary,fontWeight=FontWeight.Bold,
+                        fontSize=15.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                }
+                if(location!=null) TextButton(onClick={model.showItemOnMap(item.id);onDismiss()},modifier=Modifier.heightIn(min=48.dp),
+                    colors=ButtonDefaults.textButtonColors(contentColor=Sky)) {
+                    Text("Mappa",fontWeight=FontWeight.Bold)
                 }
             }
-            // 4.24 «Vetrina»: the three everyday actions; 4.26: a light selector (outline), so the only filled
-            // button is the one at the bottom that records the movement.
-            Row(Modifier.selectableGroup(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                listOf("prelievo" to "Preleva","carico" to "Carica","prestito" to "Presta").forEach { (key,label) ->
-                    val on=action==key
-                    // selectable + selectableGroup: TalkBack reads «Preleva, selezionato, 1 di 3».
-                    Surface(modifier=Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(18.dp))
-                        .selectable(selected=on,role=Role.RadioButton,onClick={action=key}),shape=RoundedCornerShape(18.dp),
-                        color=if(on) Mint.copy(alpha=.14f) else PanelBg,border=if(on) BorderStroke(2.dp,Mint) else null) {
-                        Box(contentAlignment=Alignment.Center) {
-                            Text(label,fontFamily=Display,fontWeight=FontWeight.Bold,fontSize=17.sp,color=if(on) Mint else TextPrimary)
-                        }
-                    }
-                }
-            }
-            TextButton(onClick={action="rettifica"},modifier=Modifier.heightIn(min=44.dp)) {
-                Text(if(action=="rettifica") "Rettifica: scrivi quanti ne hai contati" else "Rettifica la giacenza",
-                    color=if(action=="rettifica") Amber else TextSecondary)
-            }
-            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                // Exact decimals: 0,125 + 1 = 1,125 (no rounding); text that is not a number is left alone.
-                val step={ d:Int -> quantity.replace(',','.').toBigDecimalOrNull()?.let { now ->
-                    quantity=(now+d.toBigDecimal()).max(java.math.BigDecimal.ZERO).stripTrailingZeros().toPlainString().replace('.',',') } }
-                FilledTonalIconButton(onClick={step(-1)},modifier=Modifier.size(56.dp)) { Icon(Icons.Outlined.Remove,contentDescription="Uno in meno") }
-                Box(Modifier.weight(1f)) { Input(quantity,{quantity=it},if(action=="rettifica")"Quantità contata" else "Quantità",number=true) }
-                FilledTonalIconButton(onClick={step(1)},modifier=Modifier.size(56.dp)) { Icon(Icons.Outlined.Add,contentDescription="Uno in più") }
-            }
-            if(action=="prestito") Input(borrower,{borrower=it},"Assegnato a")
-            // 4.26: the reason is optional for a pick or a load, so it stays folded; a correction needs it.
-            else if(action=="rettifica" || showNote || note.isNotBlank()) Input(note,{note=it},if(action=="rettifica") "Motivo della rettifica" else "Motivo / riferimento")
-            else TextButton(onClick={showNote=true},modifier=Modifier.heightIn(min=48.dp)) {
-                Icon(Icons.Outlined.Add,contentDescription=null,modifier=Modifier.size(18.dp),tint=TextSecondary)
-                Spacer(Modifier.width(6.dp));Text("Aggiungi un motivo",color=TextSecondary)
-            }
-            if(item.note.isNotBlank()) Surface(color=PanelBg,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(horizontal=12.dp,vertical=8.dp)) {
-                    Text("DESCRIZIONE",color=Mint,fontSize=10.sp,fontWeight=FontWeight.Bold,letterSpacing=1.sp)
-                    Text(item.note,fontSize=14.sp,color=TextPrimary)
-                }
-            }
-            HorizontalDivider(Modifier.padding(vertical=6.dp))
-            ArticlePhotoField(savedPhoto=item.photoFile,selectedUri=null,
-                onSelected={ },onApply={uri->model.replaceItemPhoto(item.id,uri)},
-                onRemoveSaved={model.removeItemPhoto(item.id)},busy=model.ui.busy)
             // 4.21: changes of this card asked by a maintainer: to validate here (central) or sent from here (satellite).
             val central=model.ui.team.role==TeamRole.CENTRAL
             itemEdits.forEach { e ->
@@ -374,23 +337,57 @@ private fun EditItemDetailsDialog(
                     onApprove={model.approveTeamEdit(e.uid)},onReject={model.rejectTeamEdit(e.uid,it)},
                     onRedo={editDetails=true},onDismiss={model.dismissTeamEdit(e.uid)})
             }
-            OutlinedButton(onClick={editDetails=true},modifier=Modifier.fillMaxWidth()) {
-                Icon(Icons.Outlined.Edit,contentDescription=null,modifier=Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Modifica scheda articolo")
+            // 4.24 «Vetrina»: the three everyday actions as an iOS-style segmented control.
+            val segShape=RoundedCornerShape(18.dp)
+            Row(Modifier.fillMaxWidth().todayGlass(segShape).padding(4.dp).selectableGroup()) {
+                listOf("prelievo" to "Preleva","carico" to "Carica","prestito" to "Presta").forEach { (key,label) ->
+                    val on=action==key
+                    // selectable + selectableGroup: TalkBack reads «Preleva, selezionato, 1 di 3».
+                    Box(Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(14.dp))
+                        .background(if(on) Hairline.copy(alpha=.14f) else Color.Transparent)
+                        .selectable(selected=on,role=Role.RadioButton,onClick={action=key}),contentAlignment=Alignment.Center) {
+                        Text(label,fontSize=15.sp,fontWeight=if(on) FontWeight.Bold else FontWeight.SemiBold,
+                            color=if(on) TextPrimary else TextSecondary)
+                    }
+                }
             }
-            OutlinedButton(onClick={showQrLabel=true},modifier=Modifier.fillMaxWidth()) {
-                Icon(Icons.Outlined.QrCode2,contentDescription=null)
-                Spacer(Modifier.width(8.dp))
-                Text("Etichetta QR · Visualizza / Stampa")
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                // Exact decimals: 0,125 + 1 = 1,125 (no rounding); text that is not a number is left alone.
+                val step={ d:Int -> quantity.replace(',','.').toBigDecimalOrNull()?.let { now ->
+                    quantity=(now+d.toBigDecimal()).max(java.math.BigDecimal.ZERO).stripTrailingZeros().toPlainString().replace('.',',') } }
+                ItemRoundButton(Icons.Outlined.Remove,"Uno in meno"){step(-1)}
+                Box(Modifier.weight(1f)) { Input(quantity,{quantity=it},if(action=="rettifica")"Quantità contata" else "Quantità",number=true) }
+                ItemRoundButton(Icons.Outlined.Add,"Uno in più"){step(1)}
             }
-            OutlinedButton(onClick={editPurchase=true},modifier=Modifier.fillMaxWidth()) {
-                Icon(Icons.Outlined.Analytics,null,modifier=Modifier.size(17.dp))
-                Spacer(Modifier.width(7.dp))
-                Text("Costo, fornitore e tempi di riordino")
+            if(action=="prestito") Input(borrower,{borrower=it},"Assegnato a")
+            // 4.26: the reason is optional for a pick or a load, so it stays folded; a correction needs it.
+            else if(action=="rettifica" || showNote || note.isNotBlank()) Input(note,{note=it},if(action=="rettifica") "Motivo della rettifica" else "Motivo / riferimento")
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically) {
+                if(action!="prestito" && action!="rettifica" && !showNote && note.isBlank())
+                    TextButton(onClick={showNote=true},modifier=Modifier.heightIn(min=48.dp)) {
+                        Text("+ Aggiungi un motivo",color=TextSecondary,fontWeight=FontWeight.SemiBold,fontSize=14.sp)
+                    }
+                TextButton(onClick={action="rettifica"},modifier=Modifier.heightIn(min=48.dp)) {
+                    Text(if(action=="rettifica") "Rettifica: scrivi quanti ne hai contati" else "Rettifica la giacenza",
+                        color=if(action=="rettifica") Amber else TextSecondary,fontWeight=FontWeight.SemiBold,fontSize=14.sp)
+                }
             }
-            if(model.canDeleteItems) TextButton(onClick={askDeleteItem=true},enabled=!model.ui.busy,modifier=Modifier.fillMaxWidth()) {
-                Icon(Icons.Outlined.DeleteOutline,null,tint=Danger);Spacer(Modifier.width(6.dp));Text("Elimina articolo",color=Danger)
+            ArticlePhotoField(savedPhoto=item.photoFile,selectedUri=null,
+                onSelected={ },onApply={uri->model.replaceItemPhoto(item.id,uri)},
+                onRemoveSaved={model.removeItemPhoto(item.id)},busy=model.ui.busy)
+            Text("ARTICOLO",fontSize=12.sp,fontWeight=FontWeight.Bold,letterSpacing=.6.sp,color=TextSecondary,
+                modifier=Modifier.padding(start=4.dp,top=6.dp))
+            val listShape=RoundedCornerShape(22.dp)
+            Column(Modifier.fillMaxWidth().clip(listShape).todayGlass(listShape)) {
+                ItemListRow(Icons.Outlined.Edit,Mint,"Modifica scheda","nome, categoria, scorta minima"){editDetails=true}
+                HorizontalDivider(color=GlassEdge)
+                ItemListRow(Icons.Outlined.QrCode2,Sky,"Etichetta QR","visualizza o stampa"){showQrLabel=true}
+                HorizontalDivider(color=GlassEdge)
+                ItemListRow(Icons.Outlined.Analytics,Amber,"Costo e fornitore","tempi di riordino"){editPurchase=true}
+                if(model.canDeleteItems) {
+                    HorizontalDivider(color=GlassEdge)
+                    ItemListRow(Icons.Outlined.DeleteOutline,Danger,"Elimina articolo",null,enabled=!model.ui.busy,danger=true){askDeleteItem=true}
+                }
             }
     }
     if(askDeleteItem) AlertDialog(onDismissRequest={askDeleteItem=false},title={Text("Eliminare ${item.name}?")},
@@ -417,6 +414,97 @@ private fun EditItemDetailsDialog(
         onMap={model.startLocationPick(listOf(item.id));pickingLocation=false;onDismiss()},
         onClose={pickingLocation=false}) { placementId,level,slot ->
         model.assignItem(item.id,placementId,level,slot);pickingLocation=false
+    }
+}
+
+/** Tinted rounded label (SKU, category) of the article card. */
+@Composable private fun ItemChip(text:String,color:Color,fill:Color,modifier:Modifier=Modifier) {
+    Box(modifier.clip(RoundedCornerShape(10.dp)).background(fill).padding(horizontal=10.dp,vertical=6.dp)) {
+        Text(text,color=color,fontSize=12.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+    }
+}
+
+/** Glass card with the quantity, its status against the minimum and the fill bar (scale = max of stock and 2x minimum). */
+@Composable private fun ItemStockCard(item:StockItem) {
+    val out=item.quantity<=0.0
+    val statusColor=if(out) Danger else if(item.lowStock) Amber else Mint
+    val status=if(out) "Esaurito" else if(item.lowStock) "Sotto la scorta minima" else "Sopra la scorta minima"
+    val scaleMax=maxOf(item.quantity,item.minimum*2,1.0)
+    val target=(item.quantity/scaleMax).coerceIn(0.0,1.0).toFloat()
+    val tick=(item.minimum/scaleMax).coerceIn(0.0,1.0).toFloat()
+    var shown by remember(item.id) { mutableStateOf(false) }
+    LaunchedEffect(item.id) { shown=true }
+    val fraction by androidx.compose.animation.core.animateFloatAsState(if(shown) target else 0f,
+        androidx.compose.animation.core.tween(900),label="stockFill")
+    val track=Hairline.copy(alpha=.10f)
+    val shape=RoundedCornerShape(26.dp)
+    Column(Modifier.fillMaxWidth().todayGlass(shape).padding(18.dp)) {
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.Bottom) {
+            Column(Modifier.weight(1f)) {
+                Text("Disponibili",fontSize=13.sp,fontWeight=FontWeight.Bold,color=TextSecondary)
+                Row(verticalAlignment=Alignment.Bottom) {
+                    Text(amount(item.quantity),fontFamily=Display,fontWeight=FontWeight.Bold,fontSize=44.sp,lineHeight=48.sp,color=TextPrimary)
+                    Text(" ${item.unit}",fontSize=16.sp,color=TextSecondary,modifier=Modifier.padding(bottom=7.dp))
+                }
+            }
+            Text(status,fontSize=13.sp,fontWeight=FontWeight.Bold,color=statusColor,textAlign=androidx.compose.ui.text.style.TextAlign.End,
+                modifier=Modifier.widthIn(max=140.dp).padding(start=8.dp))
+        }
+        Spacer(Modifier.height(10.dp))
+        // Decorative: the status text above already says it.
+        Canvas(Modifier.fillMaxWidth().height(20.dp)) {
+            val h=10.dp.toPx(); val top=(size.height-h)/2
+            val r=androidx.compose.ui.geometry.CornerRadius(h/2)
+            drawRoundRect(track,androidx.compose.ui.geometry.Offset(0f,top),androidx.compose.ui.geometry.Size(size.width,h),r)
+            val w=size.width*fraction
+            if(w>0f) drawRoundRect(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(statusColor,statusColor.copy(alpha=.7f))),
+                androidx.compose.ui.geometry.Offset(0f,top),androidx.compose.ui.geometry.Size(w,h),r)
+            if(item.minimum>0.0) drawRect(Amber,androidx.compose.ui.geometry.Offset(size.width*tick-1.dp.toPx(),0f),
+                androidx.compose.ui.geometry.Size(2.dp.toPx(),size.height))
+        }
+        Row(Modifier.fillMaxWidth().padding(top=4.dp),horizontalArrangement=Arrangement.SpaceBetween) {
+            Text("0",fontSize=12.sp,fontWeight=FontWeight.SemiBold,color=TextSecondary)
+            if(item.minimum>0.0) Text("min ${amount(item.minimum)}",fontSize=12.sp,fontWeight=FontWeight.SemiBold,color=Amber)
+            Text(amount(scaleMax),fontSize=12.sp,fontWeight=FontWeight.SemiBold,color=TextSecondary)
+        }
+    }
+}
+
+/** Decorative mini plan: grey blocks and one glowing lime block (the real map is behind «Mappa»). */
+@Composable private fun ItemPlaceTile() {
+    Canvas(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF16181B))) {
+        val u=size.width/64f
+        val grey=Color(0xFF2E3238); val lime=Color(0xFFC8FF3E)
+        fun block(x:Float,y:Float,w:Float,h:Float,c:Color) = drawRoundRect(c,androidx.compose.ui.geometry.Offset(x*u,y*u),
+            androidx.compose.ui.geometry.Size(w*u,h*u),androidx.compose.ui.geometry.CornerRadius(3*u))
+        block(8f,8f,14f,22f,grey); block(48f,8f,8f,40f,grey); block(8f,40f,34f,14f,grey)
+        block(24f,4f,22f,30f,lime.copy(alpha=.22f)) // glow
+        block(28f,8f,14f,22f,lime)
+    }
+}
+
+/** 60dp round glass button of the quantity stepper. */
+@Composable private fun ItemRoundButton(icon:androidx.compose.ui.graphics.vector.ImageVector,description:String,onClick:()->Unit) {
+    Box(Modifier.size(60.dp).clip(CircleShape).todayGlass(CircleShape).clickable(role=Role.Button,onClick=onClick),
+        contentAlignment=Alignment.Center) {
+        Icon(icon,contentDescription=description,tint=TextPrimary,modifier=Modifier.size(24.dp))
+    }
+}
+
+/** Row of the grouped article list: tinted icon square, title, optional subtitle, chevron (none for the destructive row). */
+@Composable private fun ItemListRow(icon:androidx.compose.ui.graphics.vector.ImageVector,tint:Color,title:String,subtitle:String?,
+        enabled:Boolean=true,danger:Boolean=false,onClick:()->Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min=56.dp).clickable(enabled=enabled,role=Role.Button,onClick=onClick).padding(horizontal=16.dp),
+        verticalAlignment=Alignment.CenterVertically) {
+        Box(Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)).background(tint.copy(alpha=.15f)),contentAlignment=Alignment.Center) {
+            Icon(icon,contentDescription=null,tint=tint,modifier=Modifier.size(18.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title,fontSize=15.sp,fontWeight=FontWeight.SemiBold,color=if(danger) Danger else TextPrimary)
+            if(subtitle!=null) Text(subtitle,fontSize=12.sp,color=TextSecondary)
+        }
+        if(!danger) Icon(Icons.Outlined.ChevronRight,contentDescription=null,tint=TextSecondary,modifier=Modifier.size(18.dp))
     }
 }
 
