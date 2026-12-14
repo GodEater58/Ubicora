@@ -4,6 +4,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.isRoot
@@ -67,7 +68,7 @@ class AppTourDeviceTest {
     private fun waitFor(what: String, timeoutMs: Long = 30_000, condition: () -> Boolean) {
         val end = System.currentTimeMillis() + timeoutMs
         while (!condition()) {
-            assertTrue("Tempo scaduto: $what", System.currentTimeMillis() < end)
+            assertTrue("Tempo scaduto: $what. Sullo schermo: " + runCatching { visibleWords().joinToString(" | ") }.getOrDefault("?"), System.currentTimeMillis() < end)
             compose.mainClock.advanceTimeBy(100); Thread.sleep(50)
         }
     }
@@ -85,7 +86,8 @@ class AppTourDeviceTest {
         waitFor("schermata iniziale") { shown("Crea azienda") }
         compose.onNodeWithText("Nome dell'azienda (es. Officina Rossi)").performTextInput("Azienda prova")
         compose.onNodeWithText("PIN locale · 4–8 cifre").performTextInput("1234")
-        compose.onNodeWithText("Crea azienda").performClick()
+        // With the keyboard up the button can sit below the fold: the click goes through its semantics, not a screen point.
+        compose.onNodeWithText("Crea azienda").performSemanticsAction(SemanticsActions.OnClick)
         waitFor("creazione azienda") { shown("Dove lavoriamo?") }
 
         onModel { it.createWarehouse("Magazzino prova", "Sede") }; settle("magazzino")
@@ -97,6 +99,7 @@ class AppTourDeviceTest {
 
         for (label in listOf("Articoli", "Mappa", "Squadra", "Oggi")) tab(label)
 
+
         onModel { it.becomeTeamCentral("squadra-prova-2026") }; settle("telefono centrale")
         onModel { it.ui }.let { u -> assertTrue("Non è diventato centrale (${u.team.role}): ${u.message}", u.team.role==TeamRole.CENTRAL && u.team.covers(u.warehouse?.id)) }
         onModel { it.dismissMessage() }
@@ -104,6 +107,20 @@ class AppTourDeviceTest {
         clickInList("QR per collegare un nuovo telefono")
         waitFor("QR di invito") { compose.onAllNodesWithContentDescription("QR di collegamento").fetchSemanticsNodes().isNotEmpty() }
         assertFalse(shown("QR non disponibile"))
+
+        // 4.27.0: typing in the map search crashed the app on a phone.
+        tab("Mappa")
+        val name = onModel { m -> m.ui.items.first { it.placementId != null }.name }
+        // Text input needs the field focused and the keyboard up: let the clock run for this step only.
+        compose.mainClock.autoAdvance = true
+        compose.onAllNodes(hasSetTextAction()).onFirst().performClick()
+        compose.onAllNodes(hasSetTextAction()).onFirst().performTextInput(name.take(4))
+        compose.mainClock.autoAdvance = false
+        repeat(40) { compose.mainClock.advanceTimeBy(50); Thread.sleep(20) }
+        waitFor("risultati della ricerca sulla mappa") { shown(name) }
+        compose.onAllNodesWithText(name, useUnmergedTree = true).onFirst().performClick()
+        repeat(60) { compose.mainClock.advanceTimeBy(50); Thread.sleep(20) }
+        assertTrue("Mappa ancora aperta dopo la ricerca", shown(name))
 
         // Closing the app closes the archive; opening it again must find the company and no archive problem.
         scenario!!.close()

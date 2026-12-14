@@ -8,6 +8,27 @@ import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -94,91 +115,161 @@ import kotlinx.coroutines.delay
             Text("Presta ${amount(u.burstQty)} ${item.unit}") } },
         dismissButton = { TextButton(onClick = { lendTo = null }) { Text("Annulla") } })
     BackHandler { model.endBurst() }
-    Surface(color = Ink, modifier = Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxWidth().weight(1f).background(Color.Black)) {
-                if (granted) BurstCamera(torch) { raw ->
-                    if (gate.accept(raw, SystemClock.elapsedRealtime())) model.handleScannedCode(raw)
-                } else Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Per leggere le etichette serve il permesso della fotocamera.", color = Color.White, textAlign = TextAlign.Center)
-                    Button(onClick = { askCamera.launch(Manifest.permission.CAMERA) }) { Text("Consenti la fotocamera") }
-                }
-                val frame = when (flash) { true -> Mint; false -> Danger; null -> Color.White.copy(alpha = .85f) }
-                Box(Modifier.align(Alignment.Center).size(220.dp).border(if (flash == null) 2.dp else 5.dp, frame, RoundedCornerShape(22.dp)))
-                if (flash != null) Surface(color = frame, shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.align(Alignment.Center).offset(y = (-136).dp)) {
-                    Text(if (flash == true) "${item?.sku ?: "Etichetta"} letto" else "Non valido",
-                        color = Color(0xFF07121F), fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
-                }
-                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = model::endBurst, modifier = Modifier.height(48.dp)) { Text("Fine", fontWeight = FontWeight.Bold) }
-                    Spacer(Modifier.weight(1f))
-                    if (u.burstCount > 0) Surface(color = Ink, shape = RoundedCornerShape(18.dp)) {
-                        Text("${u.burstCount} ${if (u.burstCount == 1) "prelievo" else "prelievi"}", color = Mint, fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
-                    }
-                    Spacer(Modifier.weight(1f))
-                    FilledTonalIconButton(onClick = { UiPrefs.updateScanSound(!UiPrefs.scanSound) }, modifier = Modifier.size(48.dp)) {
-                        Icon(if (UiPrefs.scanSound) Icons.Outlined.VolumeUp else Icons.Outlined.VolumeOff,
-                            if (UiPrefs.scanSound) "Spegni il suono di lettura" else "Accendi il suono di lettura")
-                    }
-                    FilledTonalIconButton(onClick = { torch = !torch }, enabled = granted, modifier = Modifier.size(48.dp)) {
-                        Icon(if (torch) Icons.Outlined.FlashlightOff else Icons.Outlined.FlashlightOn,
-                            if (torch) "Spegni la torcia" else "Accendi la torcia")
-                    }
+    val motion = rememberScanMotion()
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        if (granted) BurstCamera(torch) { raw ->
+            if (gate.accept(raw, SystemClock.elapsedRealtime())) model.handleScannedCode(raw)
+        } else ScanPermissionPrompt(Modifier.align(Alignment.Center)) { askCamera.launch(Manifest.permission.CAMERA) }
+        // Over the camera the frame keeps the bright lime in both themes (the light-theme green is too dark on video).
+        val frame = when (flash) { true -> ScanLime; false -> Danger; null -> ScanLime }
+        ScanFrame(Modifier.align(Alignment.Center).offset(y = (-90).dp), frame, if (flash == null) 4.dp else 6.dp)
+        if (flash != null) Surface(color = frame, shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.align(Alignment.Center).offset(y = (-226).dp)) {
+            Text(if (flash == true) "${item?.sku ?: "Etichetta"} letto" else "Non valido",
+                color = Color(0xFF0A0B0D), fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
+        }
+        Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ScanCircleButton(Icons.Outlined.Close, "Termina il prelievo a raffica", onClick = model::endBurst)
+            ScanPill("Prelievo a raffica" + if (u.burstCount > 0) " · ${u.burstCount}" else "", Modifier.weight(1f))
+            ScanCircleButton(if (UiPrefs.scanSound) Icons.Outlined.VolumeUp else Icons.Outlined.VolumeOff,
+                if (UiPrefs.scanSound) "Spegni il suono di lettura" else "Accendi il suono di lettura") { UiPrefs.updateScanSound(!UiPrefs.scanSound) }
+            ScanCircleButton(if (torch) Icons.Outlined.FlashlightOff else Icons.Outlined.FlashlightOn,
+                if (torch) "Spegni la torcia" else "Accendi la torcia", enabled = granted) { torch = !torch }
+        }
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (item == null) ScanGlass {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Inquadra l'etichetta di un articolo", fontFamily = Display, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text(u.message ?: "Riscansiona la stessa etichetta per aggiungere un pezzo.",
+                        color = if (u.message != null) Danger else TextSecondary, fontSize = 14.sp)
                 }
             }
-            Surface(color = PanelBg, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (item == null) {
-                        Text("Inquadra l'etichetta di un articolo", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        Text(u.message ?: "Riscansiona la stessa etichetta per aggiungere un pezzo.",
-                            color = if (u.message != null) Danger else TextSecondary, fontSize = 14.sp)
-                    } else {
-                        val max = item.quantity
-                        val qty = u.burstQty
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(item.name, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(Locations.describe(place, item), color = if (place == null) Amber else Sky, fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text("Disponibili: ${amount(max)} ${item.unit} · ${item.sku}", fontSize = 13.sp,
-                                color = if (item.lowStock) Amber else TextSecondary)
+            AnimatedVisibility(visible = item != null,
+                enter = if (motion) slideInVertically(initialOffsetY = { it }) + fadeIn() else EnterTransition.None,
+                exit = ExitTransition.None) {
+                if (item != null) ScanGlass {
+                    val max = item.quantity
+                    val qty = u.burstQty
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Box(Modifier.size(60.dp).background(Mint.copy(alpha = .12f), RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Outlined.Inventory2, null, tint = Mint, modifier = Modifier.size(28.dp))
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(item.name, fontFamily = Display, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(Locations.describe(place, item), color = if (place == null) Amber else Sky, fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            FilledTonalIconButton(onClick = { model.burstAdjust(false) }, enabled = qty > 1.0, modifier = Modifier.size(68.dp)) {
-                                Icon(Icons.Outlined.Remove, "Uno in meno", modifier = Modifier.size(30.dp))
+                            FilledTonalIconButton(onClick = { model.burstAdjust(false) }, enabled = qty > 1.0, modifier = Modifier.size(56.dp)) {
+                                Icon(Icons.Outlined.Remove, "Uno in meno", modifier = Modifier.size(28.dp))
                             }
-                            Text(amount(qty), fontSize = 40.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
-                            FilledTonalIconButton(onClick = { model.burstAdjust(true) }, enabled = qty + 1 <= max, modifier = Modifier.size(68.dp)) {
-                                Icon(Icons.Outlined.Add, "Uno in più", modifier = Modifier.size(30.dp))
+                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(amount(qty), fontFamily = Display, fontSize = if (amount(qty).length > 4) 26.sp else 36.sp, fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("di ${amount(max)} ${item.unit} disponibili · ${item.sku}", fontSize = 12.sp, textAlign = TextAlign.Center,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (item.lowStock) Amber else TextSecondary)
+                            }
+                            FilledTonalIconButton(onClick = { model.burstAdjust(true) }, enabled = qty + 1 <= max, modifier = Modifier.size(56.dp)) {
+                                Icon(Icons.Outlined.Add, "Uno in più", modifier = Modifier.size(28.dp))
                             }
                         }
                         if (max <= 0.0) Text("Esaurito: salta questo articolo.", color = Danger, fontSize = 13.sp)
                         Button(onClick = { model.burstPick(item.id, qty) }, enabled = !u.busy && qty > 0.0 && qty <= max,
-                            modifier = Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(20.dp)) {
-                            Text("Preleva ${amount(qty)} ${item.unit}", fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                            colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = OnMint),
+                            modifier = Modifier.fillMaxWidth().height(58.dp), shape = RoundedCornerShape(29.dp)) {
+                            Text("Preleva ${amount(qty)} ${item.unit}", fontFamily = Display, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            OutlinedButton(onClick = model::burstSkip, enabled = !u.busy, modifier = Modifier.weight(1f).height(52.dp),
+                            OutlinedButton(onClick = model::burstSkip, enabled = !u.busy, modifier = Modifier.weight(1f).height(48.dp),
                                 shape = RoundedCornerShape(16.dp)) { Text("Salta") }
-                            OutlinedButton(onClick = { lendTo = "" }, enabled = !u.busy && qty > 0.0 && qty <= max, modifier = Modifier.weight(1f).height(52.dp),
+                            OutlinedButton(onClick = { lendTo = "" }, enabled = !u.busy && qty > 0.0 && qty <= max, modifier = Modifier.weight(1f).height(48.dp),
                                 shape = RoundedCornerShape(16.dp)) { Text("Segna come prestito", maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                        }
-                    }
-                    u.movementUndo?.let { undo ->
-                        HorizontalDivider()
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Ultimo: ${undo.label}", color = TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f))
-                            TextButton(onClick = model::undoMovement, enabled = !u.busy) { Text("Annulla", color = Mint, fontWeight = FontWeight.Bold) }
                         }
                     }
                 }
             }
+            u.movementUndo?.let { undo ->
+                ScanGlass {
+                    Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Ultimo: ${undo.label}", color = TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f))
+                        TextButton(onClick = model::undoMovement, enabled = !u.busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("Annulla", color = Mint, fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
         }
+    }
+}
+
+/** True unless the system "animations off" setting is active: then the frame and the sheet stay still. */
+@Composable private fun rememberScanMotion(): Boolean {
+    val context = LocalContext.current
+    return remember { android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f }
+}
+
+/** Dark translucent disc behind the controls that float over the camera. */
+private val ScanScrim = Color(0xFF0A0B0D).copy(alpha = .6f)
+
+@Composable internal fun ScanCircleButton(icon: ImageVector, description: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(modifier.size(48.dp).background(ScanScrim, CircleShape), contentAlignment = Alignment.Center) {
+        IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp)) {
+            Icon(icon, description, tint = Color.White.copy(alpha = if (enabled) 1f else .4f))
+        }
+    }
+}
+
+@Composable internal fun ScanPill(text: String, modifier: Modifier = Modifier) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Text(text, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.background(ScanScrim, RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 8.dp))
+    }
+}
+
+/** Frosted card over the camera (the glass sheet of the mockup). */
+@Composable internal fun ScanGlass(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Surface(modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(30.dp), color = PanelBg.copy(alpha = .94f), contentColor = TextPrimary,
+        border = BorderStroke(1.dp, Mint.copy(alpha = .35f)), content = content)
+}
+
+@Composable internal fun ScanPermissionPrompt(modifier: Modifier = Modifier, onAsk: () -> Unit) {
+    Column(modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Per leggere le etichette serve il permesso della fotocamera.", color = Color.White, textAlign = TextAlign.Center)
+        Button(onClick = onAsk) { Text("Consenti la fotocamera") }
+    }
+}
+
+/** Four lime corners that gently breathe and a Sky laser sweeping up and down; both still when animations are off. */
+internal val ScanLime = Color(0xFFC8FF3E)
+@Composable internal fun ScanFrame(modifier: Modifier = Modifier, color: Color = ScanLime, stroke: Dp = 4.dp) {
+    val motion = rememberScanMotion()
+    val laser = Sky
+    val t: State<Float> = if (motion) rememberInfiniteTransition(label = "scan").animateFloat(0f, 1f,
+        infiniteRepeatable(tween(2000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "scanT") else remember { mutableFloatStateOf(.5f) }
+    // t is read only while drawing, so the animation never recomposes the screen.
+    Canvas(modifier.size(width = 250.dp, height = 230.dp)) {
+        val s = if (motion) 1f - .03f * t.value else 1f
+        val w = size.width * s; val h = size.height * s
+        val x0 = (size.width - w) / 2; val y0 = (size.height - h) / 2
+        val len = 46.dp.toPx(); val r = 18.dp.toPx(); val sw = stroke.toPx()
+        fun corner(x: Float, y: Float, dx: Float, dy: Float) {
+            val p = Path().apply {
+                moveTo(x, y + dy * len); lineTo(x, y + dy * r); quadraticBezierTo(x, y, x + dx * r, y); lineTo(x + dx * len, y)
+            }
+            drawPath(p, color, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+        val e = sw / 2
+        corner(x0 + e, y0 + e, 1f, 1f); corner(x0 + w - e, y0 + e, -1f, 1f)
+        corner(x0 + e, y0 + h - e, 1f, -1f); corner(x0 + w - e, y0 + h - e, -1f, -1f)
+        val ly = y0 + 14.dp.toPx() + (h - 28.dp.toPx()) * t.value
+        drawLine(laser.copy(alpha = .25f), Offset(x0 + 10.dp.toPx(), ly), Offset(x0 + w - 10.dp.toPx(), ly), strokeWidth = 8.dp.toPx(), cap = StrokeCap.Round)
+        drawLine(laser, Offset(x0 + 10.dp.toPx(), ly), Offset(x0 + w - 10.dp.toPx(), ly), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
     }
 }
 

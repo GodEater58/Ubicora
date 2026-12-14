@@ -22,10 +22,15 @@ ZXing Android Embedded 4.3.0 (JourneyApps)
   Licenza: Apache License 2.0.
   https://github.com/journeyapps/zxing-android-embedded
 
-Space Grotesk (carattere dei titoli e dei numeri grandi, dalla 4.24)
-  Copyright 2020 The Space Grotesk Project Authors (https://github.com/floriankarsten/space-grotesk).
+Unbounded (carattere dei titoli e dei numeri grandi, dalla 4.28)
+  Copyright 2022 The Unbounded Project Authors (https://github.com/googlefonts/unbounded).
   Licenza: SIL Open Font License 1.1 (testo integrale in LICENSES/OFL-1.1.txt).
-  https://github.com/google/fonts/tree/main/ofl/spacegrotesk
+  https://github.com/google/fonts/tree/main/ofl/unbounded
+
+Manrope (carattere dei testi, dalla 4.28)
+  Copyright 2018 The Manrope Project Authors (https://github.com/googlefonts/manrope).
+  Licenza: SIL Open Font License 1.1 (testo integrale in LICENSES/OFL-1.1.txt).
+  https://github.com/google/fonts/tree/main/ofl/manrope
 
 Kotlin Standard Library (libreria runtime Kotlin)
   Copyright: JetBrains e contributori.

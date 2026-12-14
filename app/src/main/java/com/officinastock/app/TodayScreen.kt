@@ -1,6 +1,10 @@
 package com.officinastock.app
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -22,11 +26,28 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/** Frosted glass of the Nucleo look: a whisper of white and a hairline edge (the blur itself is the blobs behind). */
+internal fun Modifier.todayGlass(shape: Shape): Modifier = background(GlassFill, shape).border(1.dp, GlassEdge, shape)
+
+private val TeamViolet: Color get() = if (UiPrefs.light) Color(0xFF5B45B0) else Color(0xFFC9B8FF)
 
 /** 4.15: what the first screen asks the operator to do (plain logic, no Android). */
 object TodayTasks {
@@ -74,33 +95,61 @@ object TodayTasks {
     if (askLoanDays) LoanDaysDialog(loanDays) { askLoanDays = false }
     var pickSite by remember { mutableStateOf(false) }
     if (pickSite) SiteSheet(model) { pickSite = false }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, top = 22.dp, end = 20.dp, bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)) {
+    val today = remember { SimpleDateFormat("EEEE d MMMM", Locale.ITALY).format(Date()).uppercase(Locale.ITALY) }
+    val withdrawnToday = remember(u.movements) {
+        val midnight = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+        u.movements.count { it.delta < 0 && it.createdAt >= midnight }
+    }
+    val lent = u.loans.size + u.team.loans.size
+    val teamState = team?.let { teamStatus(it) }
+    // Static blobs (no animation, battery) behind the list; only on the dark theme, where the glass has something to frost.
+    Box(Modifier.fillMaxSize().drawBehind {
+        if (UiPrefs.light) return@drawBehind
+        fun blob(color: Color, center: Offset, radius: Float) = drawCircle(
+            Brush.radialGradient(0f to color, .65f to Color.Transparent, 1f to Color.Transparent, center = center, radius = radius), radius, center)
+        blob(Color(0x8C28788C), Offset(size.width * .1f, size.height * .02f), 230.dp.toPx())
+        blob(Color(0x478CBE28), Offset(size.width * 1.05f, size.height * .3f), 210.dp.toPx())
+        blob(Color(0x593C46A0), Offset(size.width * .3f, size.height * .95f), 250.dp.toPx())
+    }) {
+    // imePadding: on Android 15+ (edge-to-edge) the keyboard would otherwise cover the «Cerca o chiedi» matches.
+    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(start = 20.dp, top = 22.dp, end = 20.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // 4.17: the name of the site is the way to the other sites of the company.
-                Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Cambia sede") { pickSite = true }) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(u.warehouse?.name ?: "Sede", fontFamily = Display, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            Row(verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Text(today, color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = .4.sp, maxLines = 1)
+                    // 4.17: the name of the site is the way to the other sites of the company.
+                    Row(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Cambia sede") { pickSite = true },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(u.warehouse?.name ?: "Sede", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false))
-                        Icon(Icons.Outlined.ExpandMore, contentDescription = null, tint = TextSecondary, modifier = Modifier.padding(start = 4.dp))
+                        Icon(Icons.Outlined.ExpandMore, contentDescription = null, tint = TextSecondary, modifier = Modifier.padding(start = 2.dp))
                     }
-                    Text("${u.profile?.name}  ·  ${u.warehouse?.location?.ifBlank { "Sede" }}", color = TextSecondary, fontSize = 13.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Oggi", fontFamily = Display, fontSize = 34.sp, fontWeight = FontWeight.SemiBold)
                 }
                 SettingsGear(goSettings)
             }
         }
-        if (team != null) item { TeamStatusRow(team, goTeam) }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TodayNumber(count.toString(), "Articoli", TextPrimary, Modifier.weight(1f)) { onStockFocus(StockFocus.ALL) }
-                // 4.26: «Da riordinare» is no longer a counter: the «Stanno finendo» section below has the same number.
-                if (critical == 0) TodayNumber("0", "Da riordinare", TextSecondary, Modifier.weight(1f)) { onStockFocus(StockFocus.CRITICAL) }
-                val lent = u.loans.size + u.team.loans.size
-                TodayNumber(lent.toString(), "In prestito", if (lent > 0) Sky else TextSecondary, Modifier.weight(1f)) { onActivityFocus(ActivityFocus.LOANS, 0) }
+            HealthHero(if (count == 0) null else (count - critical).toFloat() / count, critical) {
+                onStockFocus(if (critical > 0) StockFocus.CRITICAL else StockFocus.ALL)
             }
         }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TodayWidget(Icons.Outlined.Inventory2, critical.toString(), "Da riordinare", "sotto la scorta minima", Amber, Modifier.weight(1f).fillMaxHeight()) { onStockFocus(StockFocus.CRITICAL) }
+                    TodayWidget(Icons.Outlined.SwapHoriz, lent.toString(), "In prestito", if (lent == 1) "utensile fuori" else "utensili fuori", Sky, Modifier.weight(1f).fillMaxHeight()) { onActivityFocus(ActivityFocus.LOANS, 0) }
+                }
+                Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TodayWidget(Icons.Outlined.ArrowUpward, withdrawnToday.toString(), "Prelievi", "oggi", Mint, Modifier.weight(1f).fillMaxHeight(), onClick = goMoves)
+                    TodayWidget(Icons.Outlined.Groups,
+                        if (team == null) "—" else if (centralPhone) team.peers.size.toString() else team.letter ?: "—", "Squadra",
+                        teamState?.first ?: "Da solo", if (teamState?.second == true) Amber else TeamViolet, Modifier.weight(1f).fillMaxHeight(), onClick = goTeam)
+                }
+            }
+        }
+        item { AskBar(model, onItemFocus, Modifier.fillMaxWidth()) }
         // 4.24 «Vetrina»: what is finishing is shown with its photo, the first thing to look at.
         if (critical > 0) item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -145,21 +194,19 @@ object TodayTasks {
                 "Acquisti, conteggi, trasferimenti, manutenzioni", onClick = goManager)
         }
         if (critical == 0 && overdue == 0 && unlocated == 0 && conflicts == 0 && cardEdits == 0 && managerPending == 0) item {
-            Surface(color = PanelBg, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                Text(if (count == 0) "Aggiungi il primo articolo dalla sezione Articoli." else "Niente da fare adesso: tutto sotto controllo.",
-                    color = TextSecondary, modifier = Modifier.padding(16.dp))
-            }
+            Text(if (count == 0) "Aggiungi il primo articolo dalla sezione Articoli." else "Niente da fare adesso: tutto sotto controllo.",
+                color = TextSecondary, modifier = Modifier.fillMaxWidth().todayGlass(RoundedCornerShape(22.dp)).padding(16.dp))
         }
         // 4.15: the management indicators live in the Gestione section; here the screen is the same for everyone.
         if (u.businessMode) item {
             // 4.16.2: one card, like the tasks above, instead of two loose links.
-            Surface(onClick = goManager, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = PanelBg) {
-                Row(Modifier.heightIn(min = 60.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Dashboard, contentDescription = null, tint = Mint)
-                    Spacer(Modifier.width(14.dp))
-                    Text("Gestione aziendale", fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { showIndicators = !showIndicators }) { Text(if (showIndicators) "Nascondi" else "Indicatori") }
-                }
+            val shape = RoundedCornerShape(22.dp)
+            Row(Modifier.fillMaxWidth().todayGlass(shape).clip(shape).clickable(onClickLabel = "Apri la gestione aziendale", onClick = goManager)
+                .heightIn(min = 60.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Dashboard, contentDescription = null, tint = Mint)
+                Spacer(Modifier.width(14.dp))
+                Text("Gestione aziendale", fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                TextButton(onClick = { showIndicators = !showIndicators }) { Text(if (showIndicators) "Nascondi" else "Indicatori") }
             }
         }
         if (u.businessMode && showIndicators) item {
@@ -174,11 +221,12 @@ object TodayTasks {
         if (recent.isEmpty()) item { Text("Non ci sono ancora movimenti.", color = TextSecondary, fontSize = 14.sp) }
         // 4.16.2: the last movements in one panel with compact rows (they were spread over the whole screen).
         if (recent.isNotEmpty()) item {
-            Surface(shape = RoundedCornerShape(16.dp), color = PanelBg, modifier = Modifier.fillMaxWidth()) {
+            val shape = RoundedCornerShape(22.dp)
+            Box(Modifier.fillMaxWidth().todayGlass(shape).clip(shape)) {
                 Column {
                     recent.forEachIndexed { index, move ->
-                        if (index > 0) HorizontalDivider(color = Hairline.copy(alpha = .06f))
-                        Row(Modifier.fillMaxWidth().clickable { onItemFocus(move.itemId) }.heightIn(min = 52.dp).padding(horizontal = 16.dp),
+                        if (index > 0) HorizontalDivider(color = GlassEdge)
+                        Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Apri ${move.itemName}") { onItemFocus(move.itemId) }.heightIn(min = 52.dp).padding(horizontal = 16.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(TodayTasks.signed(move.delta), color = if (move.delta >= 0) Mint else Amber, fontWeight = FontWeight.Bold, fontSize = 16.sp,
                                 modifier = Modifier.widthIn(min = 48.dp))
@@ -190,11 +238,64 @@ object TodayTasks {
             }
         }
     }
+    }
+}
+
+/** Hero of Oggi: share of articles above their minimum, with one thin ring that grows from 0 the first time it shows. */
+@Composable private fun HealthHero(health: Float?, critical: Int, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(26.dp)
+    // The fill plays once: scrolling the card away and back starts from the value already shown.
+    val played = rememberSaveable { mutableStateOf(false) }
+    val shown = remember { Animatable(if (played.value) health ?: 0f else 0f) }
+    LaunchedEffect(health) { shown.animateTo(health ?: 0f, tween(1200)); played.value = true }
+    val track = Hairline.copy(alpha = .10f)
+    val ring = Mint
+    Row(Modifier.fillMaxWidth().todayGlass(shape).clip(shape).clickable(onClickLabel = "Apri le scorte", onClick = onClick).padding(start = 20.dp, top = 18.dp, end = 18.dp, bottom = 18.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text("Salute delle scorte", color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 6.dp)) {
+                Text(if (health == null) "—" else (health * 100).roundToInt().toString(), fontFamily = Display, fontSize = 46.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                if (health != null) Text("%", fontFamily = Display, fontSize = 22.sp, color = TextSecondary, modifier = Modifier.padding(start = 2.dp, bottom = 6.dp))
+            }
+            Text(when {
+                health == null -> "Aggiungi il primo articolo"
+                critical > 0 -> "$critical sotto la scorta minima"
+                else -> "Tutto sopra la scorta minima"
+            }, color = if (health != null && critical == 0) Mint else if (critical > 0) Amber else TextSecondary,
+                fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+        }
+        Canvas(Modifier.size(96.dp)) {
+            val stroke = 7.dp.toPx()
+            val inset = stroke / 2
+            val box = Size(size.width - stroke, size.height - stroke)
+            drawArc(track, 0f, 360f, false, Offset(inset, inset), box, style = Stroke(stroke))
+            drawArc(ring, -90f, shown.value * 360f, false, Offset(inset, inset), box, style = Stroke(stroke, cap = StrokeCap.Round))
+        }
+    }
+}
+
+/** One widget of the 2x2 grid: icon in a tinted circle, big number, label and a small subtitle. */
+@Composable private fun TodayWidget(icon: androidx.compose.ui.graphics.vector.ImageVector, value: String, label: String, subtitle: String,
+    color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(26.dp)
+    Column(modifier.heightIn(min = 140.dp).todayGlass(shape).clip(shape).clickable(onClickLabel = "Apri $label", onClick = onClick).padding(16.dp)) {
+        Box(Modifier.size(34.dp).clip(CircleShape).background(color.copy(alpha = .16f)), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(18.dp))
+        }
+        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.weight(1f))
+        Text(value, fontFamily = Display, fontSize = if (value.length > 4) 22.sp else 30.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1,
+            overflow = TextOverflow.Ellipsis)
+        Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+        Text(subtitle, color = TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 /** 4.24: an article that is finishing, as a card with its photo (the «Vetrina» of the Oggi screen). */
 @Composable private fun FinishingTile(item: StockItem, withPhotos: Boolean, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = RoundedCornerShape(24.dp), color = PanelBg, modifier = Modifier.width(150.dp)) {
+    val shape = RoundedCornerShape(24.dp)
+    Box(Modifier.width(150.dp).todayGlass(shape).clip(shape).clickable(onClickLabel = "Apri ${item.name}", onClick = onClick)) {
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val photo = Modifier.fillMaxWidth().height(96.dp)
             if (item.photoFile != null) ArticleThumbnail(item.photoFile, photo, edge = 360)
@@ -216,20 +317,11 @@ object TodayTasks {
     Text(text, color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
 }
 
-@Composable private fun TodayNumber(value: String, label: String, color: Color, modifier: Modifier, onClick: () -> Unit) {
-    Surface(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(16.dp), color = PanelBg) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(value, color = color, fontFamily = Display, fontSize = 30.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            Text(label, color = TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable private fun TodayTask(number: Int, color: Color, title: String, subtitle: String, onLong: (() -> Unit)? = null,
     onSettings: (() -> Unit)? = null, onClick: () -> Unit) {
-    Surface(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).combinedClickable(onClick = onClick, onLongClick = onLong),
-        shape = RoundedCornerShape(16.dp), color = PanelBg) {
+    val shape = RoundedCornerShape(22.dp)
+    Box(Modifier.fillMaxWidth().todayGlass(shape).clip(shape).combinedClickable(onClickLabel = subtitle, onClick = onClick, onLongClick = onLong)) {
         Row(Modifier.heightIn(min = 68.dp).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(color.copy(alpha = .16f)), contentAlignment = Alignment.Center) {
@@ -260,25 +352,21 @@ object TodayTasks {
         }, confirmButton = { TextButton(onClick = onClose) { Text("Chiudi") } })
 }
 
-/** State of the team in one line; the whole line opens the Squadra section. */
-@Composable private fun TeamStatusRow(team: TeamSyncStatus, onClick: () -> Unit) {
+/** State of the team in one line (text, needs attention); it feeds the Squadra widget. */
+private fun teamStatus(team: TeamSyncStatus): Pair<String, Boolean> {
     val central = team.role == TeamRole.CENTRAL
-    val stale = team.lastSync == 0L || System.currentTimeMillis() - team.lastSync > 2 * 86_400_000L
+    // A central with no satellites yet has nothing to sync with: not a warning.
+    val stale = !(central && team.peers.isEmpty()) && (team.lastSync == 0L || System.currentTimeMillis() - team.lastSync > 2 * 86_400_000L)
     val warn = team.conflicts.isNotEmpty() || (!central && team.pending > 0) || stale
     val text = when {
         team.conflicts.isNotEmpty() -> "${team.conflicts.size} ${if (team.conflicts.size == 1) "conflitto" else "conflitti"} da rivedere"
-        central -> "Telefono centrale · ${team.peers.size} ${if (team.peers.size == 1) "satellite" else "satelliti"}"
+        central && team.peers.isEmpty() -> "Centrale · nessun satellite"
+        central -> "Centrale · ${team.peers.size} ${if (team.peers.size == 1) "satellite" else "satelliti"}"
         team.pending > 0 -> "Satellite ${team.letter} · ${team.pending} ${if (team.pending == 1) "modifica" else "modifiche"} da inviare"
+        stale -> if (team.lastSync == 0L) "Satellite ${team.letter} · mai sincronizzato" else "Satellite ${team.letter} · ultimo scambio ${ago(team.lastSync)}"
         else -> "Satellite ${team.letter} · tutto inviato"
     }
-    Surface(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = PanelBg) {
-        Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(10.dp).clip(CircleShape).background(if (warn) Amber else Mint))
-            Text(text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Text(ago(team.lastSync), color = TextSecondary, fontSize = 13.sp, maxLines = 1)
-        }
-    }
+    return text to warn
 }
 
 /** 4.17: the sites of the company; the current one is marked, the others are one tap away. */

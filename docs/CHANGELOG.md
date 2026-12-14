@@ -4,6 +4,8 @@ Dalla più recente. Ogni voce rimanda alle note complete.
 
 | Versione | Novità principali |
 |---|---|
+| [4.28.0](CHANGELOG_4_28_0.md) | «Nucleo»: stile Apple, Oggi con salute e widget, Cerca o chiedi con voce, faro e distanza sulla mappa, nuova lente di scansione. |
+| [4.27.1](CHANGELOG_4_27_1.md) | crash della ricerca sulla mappa con la tastiera aperta; errore dell'ultima chiusura mostrato alla riapertura. |
 | [4.27.0](CHANGELOG_4_27_0.md) | revisione con lo swarm di agenti: permessi di reparto legati al telefono, resi limitati, PIN dei 7 giorni a prova di data, mappa con volo, anelli radar e attenuazione animata. |
 | [4.26.1](CHANGELOG_4_26_1.md) | revisione di sicurezza: backup a 600.000 iterazioni, blocco del PIN che il cambio di data non annulla, limite ai tentativi della password della squadra, impronta più prudente, foto della galleria conservate; server e web più robusti. |
 | [4.26.0](CHANGELOG_4_26_0.md) | ordine sullo schermo: scheda articolo con foto e quantità in alto, righe di Articoli più basse, Oggi senza doppioni, mappa con le sole lettere a riposo, scaffale con schede uguali, Squadra con un solo primo passo. |

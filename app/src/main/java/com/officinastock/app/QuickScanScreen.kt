@@ -47,41 +47,33 @@ import androidx.core.content.ContextCompat
     val cancel = { if (!done) { done = true; onClose(); model.scanCancelled() } }
     BackHandler { cancel() }
     val waitingFor = u.pickScanItemId?.let { id -> u.items.firstOrNull { it.id == id } }
-    Surface(color = Ink, modifier = Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxWidth().weight(1f).background(Color.Black)) {
-                if (granted) BurstCamera(torch) { raw ->
-                    if (!done) {
-                        done = true
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        if (UiPrefs.scanSound) runCatching { tone?.startTone(ToneGenerator.TONE_PROP_ACK, 120) }
-                        onClose()
-                        model.handleScannedCode(raw)
-                    }
-                } else Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Per leggere le etichette serve il permesso della fotocamera.", color = Color.White, textAlign = TextAlign.Center)
-                    Button(onClick = { askCamera.launch(Manifest.permission.CAMERA) }) { Text("Consenti la fotocamera") }
-                }
-                Box(Modifier.align(Alignment.Center).size(240.dp).border(3.dp, Mint, RoundedCornerShape(24.dp)))
-                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalIconButton(onClick = { cancel() }, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.Close, "Chiudi lo scanner") }
-                    Text("Scansiona", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
-                    FilledTonalIconButton(onClick = { torch = !torch }, enabled = granted, modifier = Modifier.size(48.dp)) {
-                        Icon(if (torch) Icons.Outlined.FlashlightOff else Icons.Outlined.FlashlightOn, if (torch) "Spegni la torcia" else "Accendi la torcia")
-                    }
-                }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        if (granted) BurstCamera(torch) { raw ->
+            if (!done) {
+                done = true
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                if (UiPrefs.scanSound) runCatching { tone?.startTone(ToneGenerator.TONE_PROP_ACK, 120) }
+                onClose()
+                model.handleScannedCode(raw)
             }
-            Surface(color = PanelBg, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (waitingFor != null) {
-                        Text("CONFERMA IL PRELIEVO", color = Mint, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                        Text("Leggi l'etichetta di ${waitingFor.name}", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    } else {
-                        Text("Inquadra un'etichetta", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text("Di un articolo o di uno scaffale. Anche il QR del telefono centrale, per collegarti alla squadra.",
-                            color = TextSecondary, fontSize = 13.sp)
-                    }
+        } else ScanPermissionPrompt(Modifier.align(Alignment.Center)) { askCamera.launch(Manifest.permission.CAMERA) }
+        ScanFrame(Modifier.align(Alignment.Center).offset(y = (-60).dp))
+        Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ScanCircleButton(Icons.Outlined.Close, "Chiudi lo scanner") { cancel() }
+            ScanPill("Scansiona", Modifier.weight(1f))
+            ScanCircleButton(if (torch) Icons.Outlined.FlashlightOff else Icons.Outlined.FlashlightOn,
+                if (torch) "Spegni la torcia" else "Accendi la torcia", enabled = granted) { torch = !torch }
+        }
+        ScanGlass(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 16.dp)) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (waitingFor != null) {
+                    Text("CONFERMA IL PRELIEVO", color = Mint, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Text("Leggi l'etichetta di ${waitingFor.name}", fontFamily = Display, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                } else {
+                    Text("Inquadra un'etichetta", fontFamily = Display, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Di un articolo o di uno scaffale. Anche il QR del telefono centrale, per collegarti alla squadra.",
+                        color = TextSecondary, fontSize = 13.sp)
                 }
             }
         }

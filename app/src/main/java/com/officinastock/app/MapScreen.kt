@@ -70,8 +70,9 @@ private enum class MapLayer(val label: String, val legend: String) {
     ACTIVITY("Più usati", "Movimenti negli ultimi 30 giorni"),
     EMPTY("Vuote", "Strutture senza articoli assegnati")
 }
-private val FloorBackground = Color(0xFF0C1B2A)
-private val FloorFill = Color(0xFF152C3A)
+// 4.28 «Nucleo»: graphite floor (it was navy), so the plan sits in the black of the app and the lime stands out.
+private val FloorBackground = Color(0xFF0B0C0E)
+private val FloorFill = Color(0xFF16181B)
 private val ShelfTeal = Color(0xFF267C80)
 private val CabinetBlue = Color(0xFF48668D)
 private val BenchGold = Color(0xFFA47745)
@@ -86,11 +87,12 @@ private fun snapTolerance(hookPx: Float, scale: Float, from: PointMetres?, raw: 
 }
 private val DoorBrown = Color(0xFF8B6B4A)
 private val ColumnGrey = Color(0xFF59646E)
-private val Idle = Color(0xFF2B3A47)
+private val Idle = Color(0xFF2A2D32)
 /** 4.23: every place that holds stock has one colour; colour on the plan means a state (finishing, found), never a kind. */
-private val StockNeutral = Color(0xFF2A4256)
+private val StockNeutral = Color(0xFF2E3238)
 /** The plan canvas is always dark, so its accents keep the dark-theme values even when the app is in the light theme. */
 private val MapAmber = Color(0xFFFFC978)
+private val MapLime = Color(0xFFC8FF3E)
 private val MapMint = Color(0xFF2DDEB3)
 private val MapSky = Color(0xFF6DC8F1)
 private val MapDanger = Color(0xFFFF8387)
@@ -351,7 +353,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                         Text(if(query.isNotBlank() && index>=0) "Risultato ${index+1} di ${results.items.size} per «${query.trim()}»" else "Dov'è",
                             fontSize=13.sp,color=TextSecondary,maxLines=1,overflow=TextOverflow.Ellipsis)
                         Text(when { foundPlace==null -> "Non ha ancora un posto"; walk!=null -> MapRoute.describe(walk); else -> foundPlace.label },
-                            fontSize=15.sp,fontWeight=FontWeight.Bold,color=Amber,maxLines=1,overflow=TextOverflow.Ellipsis)
+                            fontSize=15.sp,fontWeight=FontWeight.Bold,color=Mint,maxLines=1,overflow=TextOverflow.Ellipsis)
                     }
                 }
             } else {
@@ -593,7 +595,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                     }
                 }) {
                     clipRect {
-                    drawRect(Brush.verticalGradient(listOf(Color(0xFF0D2335),FloorBackground)),size=size)
+                    drawRect(Brush.verticalGradient(listOf(Color(0xFF131518),FloorBackground)),size=size)
                     val step=.5f
                     // 4.20: the grid is a drawing aid: always while editing, on request while exploring.
                     if(showGrid || editing){
@@ -609,7 +611,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                     val topLeft=PointMetres(camera.originX,camera.originY)
                     val sizeFloor=Size(camera.shownWidth*camera.scale,camera.shownHeight*camera.scale)
                     drawRoundRect(Color.Black.copy(alpha=.32f),topLeft=Offset(topLeft.x+4f,topLeft.y+8f),size=sizeFloor,cornerRadius=CornerRadius(7f))
-                    drawRoundRect(Brush.verticalGradient(listOf(FloorFill,Color(0xFF102734))),topLeft=Offset(topLeft.x,topLeft.y),size=sizeFloor,cornerRadius=CornerRadius(5f))
+                    drawRoundRect(Brush.verticalGradient(listOf(FloorFill,Color(0xFF111316))),topLeft=Offset(topLeft.x,topLeft.y),size=sizeFloor,cornerRadius=CornerRadius(5f))
                     drawRoundRect(Color.White.copy(alpha=.23f),topLeft=Offset(topLeft.x,topLeft.y),size=sizeFloor,cornerRadius=CornerRadius(5f),style=Stroke(width=1.3f))
                     for(wall in walls){
                         val a=camera.toScreen(PointMetres(wall.x1,wall.y1));val b=camera.toScreen(PointMetres(wall.x2,wall.y2))
@@ -661,13 +663,13 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                         val fadeT=if(f.id !in (if(dimming) lit else fadeFrom[0]) && f.id!=walk?.from?.id) dimState.value else 0f
                         val faded=fadeT>.5f
                         val base=when {
-                            isLit -> Color(0xFF4A3A1A)
+                            isLit -> Color(0xFF34420F)
                             !f.holdsStock -> floorColor(f.kind)
                             layer==MapLayer.NORMAL -> StockNeutral
                             layer==MapLayer.EMPTY -> if(items.isEmpty()) MapAmber.copy(alpha=.85f) else Idle
                             else -> (layerValues[f.id] ?: 0f).let { v -> if(v<=0f) Idle else heat(v/layerMax) }
                         }
-                        val fill=if(fadeT>0f) lerp(base,Color(0xFF1B2D40),fadeT) else base
+                        val fill=if(fadeT>0f) lerp(base,Color(0xFF1B1D21),fadeT) else base
                         rotate(f.rotation+camera.turnDegrees,pivot=center){
                             val box=Offset(center.x-fw/2,center.y-fh/2)
                             val drawnAsLine=f.kind=="Cancello"   // 4.20.1: the gate is a line across the opening, not a block
@@ -679,8 +681,8 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                             }
                             if(f.id==guide.next?.id || isLit) {
                                 if(!isLit) drawRoundRect(MapAmber.copy(alpha=.30f),topLeft=box,size=Size(fw,fh),cornerRadius=CornerRadius(5f))
-                                drawRoundRect(MapAmber,topLeft=box,size=Size(fw,fh),cornerRadius=CornerRadius(5f),style=Stroke(width=4f))
-                                drawRoundRect(MapAmber.copy(alpha=.5f),topLeft=Offset(box.x-9f,box.y-9f),size=Size(fw+18f,fh+18f),cornerRadius=CornerRadius(12f),style=Stroke(width=2f))
+                                drawRoundRect(if(isLit) MapLime else MapAmber,topLeft=box,size=Size(fw,fh),cornerRadius=CornerRadius(5f),style=Stroke(width=4f))
+                                drawRoundRect((if(isLit) MapLime else MapAmber).copy(alpha=.5f),topLeft=Offset(box.x-9f,box.y-9f),size=Size(fw+18f,fh+18f),cornerRadius=CornerRadius(12f),style=Stroke(width=2f))
                             }
                             if(!faded) when(f.kind) {
                                 // 4.20.1: a sliding gate: the gate across the opening and, dashed, the track it slides along.
@@ -720,8 +722,21 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                                     val t=if(phase==null) .25f else (phase+k*.5f)%1f
                                     if(phase==null && k==1) break
                                     val grow=3.dp.toPx()+22.dp.toPx()*t
-                                    drawRoundRect(MapAmber.copy(alpha=.8f*(1f-t)),topLeft=Offset(box.x-grow,box.y-grow),
+                                    drawRoundRect(MapLime.copy(alpha=.8f*(1f-t)),topLeft=Offset(box.x-grow,box.y-grow),
                                         size=Size(fw+2*grow,fh+2*grow),cornerRadius=CornerRadius(4.dp.toPx()+grow*.4f),style=Stroke(width=1.5.dp.toPx()))
+                                }
+                            }
+                        }
+                        if(f.id==highlightId && !faded) {
+                            // Beacon: a vertical light beam on screen (not rotated with the shelf), pulsing with the radar.
+                            val beamW=minOf(fw,fh)*.6f; val beamH=minOf(maxOf(fw,fh)*3f,center.y)
+                            if(beamW>0f && beamH>1f) {
+                                val a=pulseState?.value?.let{ .55f+.4f*(.5f-.5f*kotlin.math.cos(it*2f*Math.PI.toFloat())) } ?: .75f
+                                // Three soft layers (halo, beam, core) read as light instead of a flat bar; the top fades to nothing.
+                                for((wf,af) in listOf(1.9f to .18f, 1f to .38f, .3f to .9f)) {
+                                    val w=beamW*wf
+                                    drawRect(Brush.verticalGradient(listOf(Color.Transparent,MapLime.copy(alpha=a*af*.35f),MapLime.copy(alpha=a*af)),
+                                        startY=center.y-beamH,endY=center.y),topLeft=Offset(center.x-w/2f,center.y-beamH),size=Size(w,beamH))
                                 }
                             }
                         }
@@ -761,7 +776,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                             val important=f.id in lit || f.id==selectedId || f.id==highlightId || f.id in guideIds
                             val strong=important && !(f.id in guide.done && f.id !in lit)
                             labelPaint.textSize=if(strong) selectedLabelPx else labelPx
-                            labelPaint.color=when { strong -> android.graphics.Color.rgb(255,201,120); dimming -> android.graphics.Color.rgb(132,151,169); else -> android.graphics.Color.WHITE }
+                            labelPaint.color=when { strong && f.id in lit -> android.graphics.Color.rgb(200,255,62); strong -> android.graphics.Color.rgb(255,201,120); dimming -> android.graphics.Color.rgb(132,151,169); else -> android.graphics.Color.WHITE }
                             val original=f.label.ifBlank { f.kind }
                             val maxTextWidth=(size.width*.45f).coerceAtLeast(24f)
                             var cut=original.length
@@ -826,7 +841,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                         drawPath(line,MapAmber,style=Stroke(width=5f,cap=StrokeCap.Round,join=androidx.compose.ui.graphics.StrokeJoin.Round,
                             pathEffect=PathEffect.dashPathEffect(floatArrayOf(3f,16f))))
                         val a=pts.first(); val b=pts.last()
-                        drawCircle(Color(0xFF07121F),11f,Offset(a.x,a.y));drawCircle(MapSky,8f,Offset(a.x,a.y))
+                        drawCircle(Color(0xFF0A0B0D),11f,Offset(a.x,a.y));drawCircle(MapSky,8f,Offset(a.x,a.y))
                         // Zoomed in: the entrance or the article out of sight get an arrow on the edge pointing to them.
                         val edge=with(density){30.dp.toPx()}
                         fun pointer(at:PointMetres,color:Color,text:String) {
@@ -836,7 +851,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                             val k=minOf(if(dx!=0f) (size.width/2f-edge)/kotlin.math.abs(dx) else Float.MAX_VALUE,if(dy!=0f) (size.height/2f-edge)/kotlin.math.abs(dy) else Float.MAX_VALUE)
                             val m=Offset(cx+dx*k,cy+dy*k)
                             val ang=kotlin.math.atan2(dy,dx)
-                            drawCircle(Color(0xFF07121F).copy(alpha=.9f),edge*.62f,m)
+                            drawCircle(Color(0xFF0A0B0D).copy(alpha=.9f),edge*.62f,m)
                             drawCircle(color,edge*.62f,m,style=Stroke(width=2.5f))
                             val tip=Offset(m.x+kotlin.math.cos(ang)*edge*.38f,m.y+kotlin.math.sin(ang)*edge*.38f)
                             val back=edge*.30f; val side=edge*.24f
@@ -848,7 +863,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                             }
                             drawPath(arrow,color)
                             labelPaint.textSize=labelPx*.85f; labelPaint.color=android.graphics.Color.WHITE
-                            val tx=m.x.coerceIn(labelPaint.measureText(text)/2f+4f,size.width-labelPaint.measureText(text)/2f-4f)
+                            val half=labelPaint.measureText(text)/2f+4f; val tx=m.x.coerceIn(half,maxOf(half,size.width-half))
                             val ty=if(m.y>size.height/2f) m.y-edge*.9f else m.y+edge*1.2f
                             drawIntoCanvas { cv -> cv.nativeCanvas.drawText(text,tx,ty,labelPaint) }
                         }
@@ -864,13 +879,14 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                         val dots=PathEffect.dashPathEffect(floatArrayOf(3f,16f))
                         drawLine(MapAmber,Offset(a.x,a.y),Offset(corner.x,corner.y),strokeWidth=5f,cap=androidx.compose.ui.graphics.StrokeCap.Round,pathEffect=dots)
                         drawLine(MapAmber,Offset(corner.x,corner.y),Offset(b.x,b.y),strokeWidth=5f,cap=androidx.compose.ui.graphics.StrokeCap.Round,pathEffect=dots)
-                        drawCircle(Color(0xFF07121F),11f,Offset(a.x,a.y));drawCircle(MapSky,8f,Offset(a.x,a.y))
+                        drawCircle(Color(0xFF0A0B0D),11f,Offset(a.x,a.y));drawCircle(MapSky,8f,Offset(a.x,a.y))
                     }
                     drawIntoCanvas { cv ->
                         // Zoomed in, the room size stays readable: the rulers are kept inside the screen.
-                        val rx=(topLeft.x+sizeFloor.width/2f).coerceIn(60f,maxOf(60f,size.width-60f)); val ry=(topLeft.y-14f).coerceIn(rulerPx+4f,size.height-4f)
+                        // 4.27.1: with the keyboard and the results open the plan can be a few pixels tall: every clamp keeps max>=min.
+                        val rx=(topLeft.x+sizeFloor.width/2f).coerceIn(60f,maxOf(60f,size.width-60f)); val ry=(topLeft.y-14f).coerceIn(rulerPx+4f,maxOf(rulerPx+4f,size.height-4f))
                         cv.nativeCanvas.drawText(numberM(camera.shownWidth),rx,ry,rulerPaint)
-                        val vx=(topLeft.x-15f).coerceIn(rulerPx+4f,size.width-4f); val heightLabel=numberM(camera.shownHeight)
+                        val vx=(topLeft.x-15f).coerceIn(rulerPx+4f,maxOf(rulerPx+4f,size.width-4f)); val heightLabel=numberM(camera.shownHeight)
                         // Zoomed in, both rulers get pushed to the top-left corner: keep the vertical one below the horizontal one.
                         val vyMin=maxOf(60f,ry+rulerPaint.measureText(heightLabel)/2f+12f)
                         val vy=(topLeft.y+sizeFloor.height/2f).coerceIn(vyMin,maxOf(vyMin,size.height-60f))
@@ -988,7 +1004,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                 }
             }
         }else if(!guiding && found!=null){
-            FoundPanel(found,foundPlace,state.placements,
+            FoundPanel(found,foundPlace,state.placements,walk,
                 onPick={quickPick=found.id},
                 onOpen={openItemId=found.id},
                 onShelf={ foundPlace?.let { model.openShelf(it.id) } },
