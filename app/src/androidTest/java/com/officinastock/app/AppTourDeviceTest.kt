@@ -98,6 +98,15 @@ class AppTourDeviceTest {
 
         for (label in listOf("Articoli", "Mappa", "Squadra", "Oggi")) tab(label)
 
+
+        onModel { it.becomeTeamCentral("squadra-prova-2026") }; settle("telefono centrale")
+        onModel { it.ui }.let { u -> assertTrue("Non è diventato centrale (${u.team.role}): ${u.message}", u.team.role==TeamRole.CENTRAL && u.team.covers(u.warehouse?.id)) }
+        onModel { it.dismissMessage() }
+        tab("Squadra")
+        clickInList("QR per collegare un nuovo telefono")
+        waitFor("QR di invito") { compose.onAllNodesWithContentDescription("QR di collegamento").fetchSemanticsNodes().isNotEmpty() }
+        assertFalse(shown("QR non disponibile"))
+
         // 4.27.0: typing in the map search crashed the app on a phone.
         tab("Mappa")
         val name = onModel { m -> m.ui.items.first { it.placementId != null }.name }
@@ -111,14 +120,6 @@ class AppTourDeviceTest {
         compose.onAllNodesWithText(name, useUnmergedTree = true).onFirst().performClick()
         repeat(60) { compose.mainClock.advanceTimeBy(50); Thread.sleep(20) }
         assertTrue("Mappa ancora aperta dopo la ricerca", shown(name))
-
-        onModel { it.becomeTeamCentral("squadra-prova-2026") }; settle("telefono centrale")
-        onModel { it.ui }.let { u -> assertTrue("Non è diventato centrale (${u.team.role}): ${u.message}", u.team.role==TeamRole.CENTRAL && u.team.covers(u.warehouse?.id)) }
-        onModel { it.dismissMessage() }
-        tab("Squadra")
-        clickInList("QR per collegare un nuovo telefono")
-        waitFor("QR di invito") { compose.onAllNodesWithContentDescription("QR di collegamento").fetchSemanticsNodes().isNotEmpty() }
-        assertFalse(shown("QR non disponibile"))
 
         // Closing the app closes the archive; opening it again must find the company and no archive problem.
         scenario!!.close()
