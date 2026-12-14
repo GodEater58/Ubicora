@@ -595,7 +595,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                     }
                 }) {
                     clipRect {
-                    drawRect(Brush.verticalGradient(listOf(Color(0xFF0D2335),FloorBackground)),size=size)
+                    drawRect(Brush.verticalGradient(listOf(Color(0xFF131518),FloorBackground)),size=size)
                     val step=.5f
                     // 4.20: the grid is a drawing aid: always while editing, on request while exploring.
                     if(showGrid || editing){
@@ -611,7 +611,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                     val topLeft=PointMetres(camera.originX,camera.originY)
                     val sizeFloor=Size(camera.shownWidth*camera.scale,camera.shownHeight*camera.scale)
                     drawRoundRect(Color.Black.copy(alpha=.32f),topLeft=Offset(topLeft.x+4f,topLeft.y+8f),size=sizeFloor,cornerRadius=CornerRadius(7f))
-                    drawRoundRect(Brush.verticalGradient(listOf(FloorFill,Color(0xFF102734))),topLeft=Offset(topLeft.x,topLeft.y),size=sizeFloor,cornerRadius=CornerRadius(5f))
+                    drawRoundRect(Brush.verticalGradient(listOf(FloorFill,Color(0xFF111316))),topLeft=Offset(topLeft.x,topLeft.y),size=sizeFloor,cornerRadius=CornerRadius(5f))
                     drawRoundRect(Color.White.copy(alpha=.23f),topLeft=Offset(topLeft.x,topLeft.y),size=sizeFloor,cornerRadius=CornerRadius(5f),style=Stroke(width=1.3f))
                     for(wall in walls){
                         val a=camera.toScreen(PointMetres(wall.x1,wall.y1));val b=camera.toScreen(PointMetres(wall.x2,wall.y2))
@@ -669,7 +669,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                             layer==MapLayer.EMPTY -> if(items.isEmpty()) MapAmber.copy(alpha=.85f) else Idle
                             else -> (layerValues[f.id] ?: 0f).let { v -> if(v<=0f) Idle else heat(v/layerMax) }
                         }
-                        val fill=if(fadeT>0f) lerp(base,Color(0xFF1B2D40),fadeT) else base
+                        val fill=if(fadeT>0f) lerp(base,Color(0xFF1B1D21),fadeT) else base
                         rotate(f.rotation+camera.turnDegrees,pivot=center){
                             val box=Offset(center.x-fw/2,center.y-fh/2)
                             val drawnAsLine=f.kind=="Cancello"   // 4.20.1: the gate is a line across the opening, not a block
@@ -841,7 +841,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                         drawPath(line,MapAmber,style=Stroke(width=5f,cap=StrokeCap.Round,join=androidx.compose.ui.graphics.StrokeJoin.Round,
                             pathEffect=PathEffect.dashPathEffect(floatArrayOf(3f,16f))))
                         val a=pts.first(); val b=pts.last()
-                        drawCircle(Color(0xFF07121F),11f,Offset(a.x,a.y));drawCircle(MapSky,8f,Offset(a.x,a.y))
+                        drawCircle(Color(0xFF0A0B0D),11f,Offset(a.x,a.y));drawCircle(MapSky,8f,Offset(a.x,a.y))
                         // Zoomed in: the entrance or the article out of sight get an arrow on the edge pointing to them.
                         val edge=with(density){30.dp.toPx()}
                         fun pointer(at:PointMetres,color:Color,text:String) {
@@ -851,7 +851,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                             val k=minOf(if(dx!=0f) (size.width/2f-edge)/kotlin.math.abs(dx) else Float.MAX_VALUE,if(dy!=0f) (size.height/2f-edge)/kotlin.math.abs(dy) else Float.MAX_VALUE)
                             val m=Offset(cx+dx*k,cy+dy*k)
                             val ang=kotlin.math.atan2(dy,dx)
-                            drawCircle(Color(0xFF07121F).copy(alpha=.9f),edge*.62f,m)
+                            drawCircle(Color(0xFF0A0B0D).copy(alpha=.9f),edge*.62f,m)
                             drawCircle(color,edge*.62f,m,style=Stroke(width=2.5f))
                             val tip=Offset(m.x+kotlin.math.cos(ang)*edge*.38f,m.y+kotlin.math.sin(ang)*edge*.38f)
                             val back=edge*.30f; val side=edge*.24f
@@ -879,7 +879,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                         val dots=PathEffect.dashPathEffect(floatArrayOf(3f,16f))
                         drawLine(MapAmber,Offset(a.x,a.y),Offset(corner.x,corner.y),strokeWidth=5f,cap=androidx.compose.ui.graphics.StrokeCap.Round,pathEffect=dots)
                         drawLine(MapAmber,Offset(corner.x,corner.y),Offset(b.x,b.y),strokeWidth=5f,cap=androidx.compose.ui.graphics.StrokeCap.Round,pathEffect=dots)
-                        drawCircle(Color(0xFF07121F),11f,Offset(a.x,a.y));drawCircle(MapSky,8f,Offset(a.x,a.y))
+                        drawCircle(Color(0xFF0A0B0D),11f,Offset(a.x,a.y));drawCircle(MapSky,8f,Offset(a.x,a.y))
                     }
                     drawIntoCanvas { cv ->
                         // Zoomed in, the room size stays readable: the rulers are kept inside the screen.
