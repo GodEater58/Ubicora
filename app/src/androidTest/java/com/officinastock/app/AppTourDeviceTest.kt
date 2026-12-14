@@ -4,6 +4,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.isRoot
@@ -100,7 +101,7 @@ class AppTourDeviceTest {
         // 4.27.0: typing in the map search crashed the app on a phone.
         tab("Mappa")
         val name = onModel { m -> m.ui.items.first { it.placementId != null }.name }
-        compose.onNodeWithText("Cerca articolo o scaffale", useUnmergedTree = true).performTextInput(name.take(4))
+        compose.onAllNodes(hasSetTextAction()).onFirst().performTextInput(name.take(4))
         repeat(40) { compose.mainClock.advanceTimeBy(50); Thread.sleep(20) }
         waitFor("risultati della ricerca sulla mappa") { shown(name) }
         compose.onAllNodesWithText(name, useUnmergedTree = true).onFirst().performClick()
