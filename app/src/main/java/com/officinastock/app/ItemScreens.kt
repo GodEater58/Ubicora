@@ -46,20 +46,22 @@ import kotlinx.coroutines.launch
         properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
         Surface(Modifier.fillMaxSize(),color=Ink) {
             Column(Modifier.fillMaxSize().imePadding()) {
-                Surface(color=PanelBg) {
-                    Row(Modifier.fillMaxWidth().padding(start=4.dp,end=12.dp,top=6.dp,bottom=6.dp),
-                        verticalAlignment=Alignment.CenterVertically) {
-                        IconButton(onClick=onClose) { Icon(Icons.Outlined.Close,contentDescription="Chiudi") }
-                        Column(Modifier.weight(1f)) {
-                            Text(title,fontWeight=FontWeight.SemiBold,fontSize=18.sp,maxLines=2,overflow=TextOverflow.Ellipsis,color=TextPrimary)
-                            if(subtitle.isNotBlank()) Text(subtitle,fontSize=12.sp,color=TextSecondary,maxLines=1,overflow=TextOverflow.Ellipsis)
-                        }
+                // 4.29 «Nucleo»: no grey bar; a round glass close button and the title in the display font, on the page background.
+                Row(Modifier.fillMaxWidth().padding(start=14.dp,end=16.dp,top=12.dp,bottom=4.dp),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    Surface(onClick=onClose,shape=androidx.compose.foundation.shape.CircleShape,color=GlassFill,border=BorderStroke(1.dp,GlassEdge),
+                        modifier=Modifier.size(48.dp)) {
+                        Box(contentAlignment=Alignment.Center) { Icon(Icons.Outlined.Close,contentDescription="Chiudi",tint=TextPrimary) }
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(title,fontFamily=Display,fontWeight=FontWeight.SemiBold,fontSize=18.sp,lineHeight=22.sp,maxLines=2,overflow=TextOverflow.Ellipsis,color=TextPrimary)
+                        if(subtitle.isNotBlank()) Text(subtitle,fontSize=12.sp,color=TextSecondary,maxLines=1,overflow=TextOverflow.Ellipsis)
                     }
                 }
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=14.dp),
                     verticalArrangement=Arrangement.spacedBy(10.dp),content=content)
-                if(action!=null) Surface(color=PanelBg) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp),
+                if(action!=null) Surface(color=Ink) {
+                    Row(Modifier.fillMaxWidth().padding(start=16.dp,end=16.dp,top=8.dp,bottom=14.dp),
                         horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically,content=action)
                 }
             }
