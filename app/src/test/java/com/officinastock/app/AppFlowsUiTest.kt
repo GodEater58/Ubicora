@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -112,6 +113,16 @@ class AppFlowsUiTest {
             assertNull("Errore aprendo $label",model.ui.message?.takeIf { it.contains("errore",true) || it.contains("non disponibile",true) })
         }
         model.openItemDetails(model.ui.items.first().id); settle()
+    }
+
+    @Test fun searchingOnTheMapDoesNotCrash() {
+        tab("Mappa")
+        val name=model.ui.items.first { it.placementId!=null }.name
+        compose.onNodeWithText("Cerca articolo o scaffale",useUnmergedTree=true).performTextInput(name.take(4))
+        repeat(40) { compose.mainClock.advanceTimeBy(50); idleOnce() }
+        assertTrue("Nessun risultato per ${name.take(4)}",shown(name))
+        compose.onAllNodesWithText(name,useUnmergedTree=true).onFirst().performClick()
+        repeat(40) { compose.mainClock.advanceTimeBy(50); idleOnce() }
     }
 
     @Test fun inviteQrIsShownOnTheCentral() {

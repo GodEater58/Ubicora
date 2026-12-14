@@ -97,6 +97,16 @@ class AppTourDeviceTest {
 
         for (label in listOf("Articoli", "Mappa", "Squadra", "Oggi")) tab(label)
 
+        // 4.27.0: typing in the map search crashed the app on a phone.
+        tab("Mappa")
+        val name = onModel { m -> m.ui.items.first { it.placementId != null }.name }
+        compose.onNodeWithText("Cerca articolo o scaffale", useUnmergedTree = true).performTextInput(name.take(4))
+        repeat(40) { compose.mainClock.advanceTimeBy(50); Thread.sleep(20) }
+        waitFor("risultati della ricerca sulla mappa") { shown(name) }
+        compose.onAllNodesWithText(name, useUnmergedTree = true).onFirst().performClick()
+        repeat(60) { compose.mainClock.advanceTimeBy(50); Thread.sleep(20) }
+        assertTrue("Mappa ancora aperta dopo la ricerca", shown(name))
+
         onModel { it.becomeTeamCentral("squadra-prova-2026") }; settle("telefono centrale")
         onModel { it.ui }.let { u -> assertTrue("Non è diventato centrale (${u.team.role}): ${u.message}", u.team.role==TeamRole.CENTRAL && u.team.covers(u.warehouse?.id)) }
         onModel { it.dismissMessage() }
