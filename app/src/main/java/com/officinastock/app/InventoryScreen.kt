@@ -71,7 +71,9 @@ import kotlinx.coroutines.launch
     }
     val favorites=UiPrefs.favorites
     LaunchedEffect(query,u.warehouse?.id) { kotlinx.coroutines.delay(300); model.searchOtherSites(query) }
-    val filtered=remember(u.items,query,activeFocus,idleIds,sort,lastMoved,favorites) { sortStock(u.items.filter { item ->
+    // Filtering runs in composition: wait for a pause in typing instead of re-filtering every keystroke (clearing is immediate).
+    val searched by produceState(query,query) { if(query.isNotEmpty()) kotlinx.coroutines.delay(150); value=query }
+    val filtered=remember(u.items,searched,activeFocus,idleIds,sort,lastMoved,favorites) { sortStock(u.items.filter { item ->
         val matches=when(activeFocus){
             StockFocus.ALL -> true
             StockFocus.CRITICAL -> item.lowStock
@@ -81,7 +83,7 @@ import kotlinx.coroutines.launch
             StockFocus.IDLE_90 -> item.id !in idleIds
             StockFocus.FAVORITES -> UiPrefs.isFavorite(item.warehouseId,item.id)
         }
-        matches && item.matchesSearch(query)
+        matches && item.matchesSearch(searched)
     },sort,lastMoved).sortedByDescending { UiPrefs.isFavorite(it.warehouseId,it.id) } }   // 4.10: favourites first, order kept
     Column(Modifier.fillMaxSize()) {
         // 4.26: the title is in StockSections above; here search with «+» beside it, then the tools and filters,

@@ -153,11 +153,18 @@ fun ArticlePhotoField(
         dismissButton={TextButton(onClick={confirmDelete=false}){Text("Annulla")}})
 }
 
+// Saved photos get a new UUID name on every change, so a name never points to stale pixels: no invalidation needed.
+private val thumbnailCache=object:android.util.LruCache<String,android.graphics.Bitmap>(8*1024*1024) {
+    override fun sizeOf(key:String,value:android.graphics.Bitmap)=value.byteCount
+}
+
 @Composable
 fun ArticleThumbnail(filename: String, modifier: Modifier = Modifier.size(46.dp), edge: Int = 140) {
     val context=LocalContext.current
-    val bitmap=produceState<android.graphics.Bitmap?>(initialValue=null,filename,edge) {
-        value=withContext(Dispatchers.IO) { PhotoFiles.preview(context,null,filename,edge) }
+    val key="$filename@$edge"
+    val bitmap=produceState(initialValue=thumbnailCache.get(key),filename,edge) {
+        // value is not reset when filename changes in a recycled row: always resolve for the current key.
+        value=thumbnailCache.get(key) ?: withContext(Dispatchers.IO) { PhotoFiles.preview(context,null,filename,edge)?.also { thumbnailCache.put(key,it) } }
     }.value
     if(bitmap!=null) Image(bitmap.asImageBitmap(),contentDescription="Foto articolo",
         modifier=modifier.clip(RoundedCornerShape(12.dp)),contentScale=ContentScale.Crop)

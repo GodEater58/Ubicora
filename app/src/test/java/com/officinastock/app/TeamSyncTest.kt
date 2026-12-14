@@ -539,6 +539,18 @@ class TeamSyncTest {
     }
 
     /** 4.19: a pick-only satellite withdraws and lends but cannot load, create or move; the central refuses it too. */
+    @Test fun aReturnOutsideTheDepartmentCannotGiveBackMoreThanWasTaken() {
+        TeamSync(central).setScope("B", listOf("Meccanica"))
+        val wh = join(satellite, "B")
+        val vite = satellite.items(wh).single().id                     // "Ricambi": outside the department
+        satellite.movement(vite, -1.0, "Prelievo")
+        // A satellite-written note is not proof: a "return" of 5 after taking 1 is a disguised load.
+        TeamSync(satellite).returning { satellite.movement(vite, 5.0, "Restituito: prelievo") }
+        val r = TeamSync(central).importChanges(ByteArrayInputStream(changes(satellite)))
+        assertEquals(1, r.conflicts)
+        assertEquals(9.0, qty(central, warehouse, "Vite M8"), 0.0)
+    }
+
     @Test fun pickOnlySatelliteCanOnlyWithdraw() {
         val wh = join(satellite, "B")
         TeamSync(central).setPickOnly("B")

@@ -44,16 +44,36 @@ object BiometricLogin {
     const val PIN_EVERY_MS = 7L * 24 * 60 * 60 * 1000
     /** Called after every correct PIN: the 7 days start again. */
     fun pinUsed(context: Context, profileId: Long, now: Long = System.currentTimeMillis()) {
-        prefs(context).edit().putLong("pin_at_$profileId", now).apply()
+        prefs(context).edit().putLong("pin_at_$profileId", now).putLong("pin_up_$profileId", android.os.SystemClock.elapsedRealtime())
+            .putInt("pin_boot_$profileId", bootCount(context)).apply()
     }
+    private fun bootCount(context: Context) =
+        android.provider.Settings.Global.getInt(context.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1)
     /**
      * True when the fingerprint may be used now: the PIN was typed in the last 7 days. A clock moved
      * back before the last PIN also asks for the PIN, so changing the date does not stretch the 7 days.
      */
     fun pinStillFresh(context: Context, profileId: Long, now: Long = System.currentTimeMillis()): Boolean {
-        val last = prefs(context).getLong("pin_at_$profileId", 0L)
-        return last > 0L && now >= last && now - last < PIN_EVERY_MS
+        val p = prefs(context)
+        val seen = p.getLong("clock_seen", 0L)
+        if (now > seen + 60_000L) p.edit().putLong("clock_seen", now).apply()   // called from composition: write at most once a minute
+        val boot = bootCount(context)
+        return pinFresh(p.getLong("pin_at_$profileId", 0L), now, seen,
+            p.getInt("pin_boot_$profileId", -2), boot, p.getLong("pin_up_$profileId", -1L), android.os.SystemClock.elapsedRealtime())
     }
+    /**
+     * 4.27: the date alone can be moved back to just after the last PIN over and over. Two more checks:
+     * the wall clock may never go back more than [CLOCK_SLACK_MS] below the latest time this phone has seen,
+     * and in the same boot the monotonic clock (which nobody can set) must also be under 7 days.
+     */
+    internal fun pinFresh(last: Long, now: Long, seen: Long, pinBoot: Int, boot: Int, pinUp: Long, up: Long): Boolean {
+        if (last <= 0L || now < last || now - last >= PIN_EVERY_MS) return false
+        if (now < seen - CLOCK_SLACK_MS) return false
+        if (boot >= 0 && boot == pinBoot && pinUp >= 0L && (up < pinUp || up - pinUp >= PIN_EVERY_MS)) return false
+        return true
+    }
+    /** Network time corrections move the clock back by seconds, never by minutes. */
+    private const val CLOCK_SLACK_MS = 10L * 60 * 1000
 
     fun disable(context: Context, profileId: Long) {
         prefs(context).edit().remove("p$profileId").apply()   // the date of the last PIN stays

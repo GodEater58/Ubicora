@@ -74,7 +74,10 @@ fun ArticleCameraDialog(onCaptured: (Uri) -> Unit, onFallback: () -> Unit, onClo
     DisposableEffect(lifecycleOwner) {
         val future = ProcessCameraProvider.getInstance(context)
         var provider: ProcessCameraProvider? = null
+        var disposed = false
         future.addListener({
+            // Closed before the camera was ready: binding now would keep the camera held by the activity.
+            if (disposed) return@addListener
             runCatching {
                 val p = future.get().also { provider = it }
                 val preview = Preview.Builder().setResolutionSelector(ratio).build()
@@ -90,7 +93,7 @@ fun ArticleCameraDialog(onCaptured: (Uri) -> Unit, onFallback: () -> Unit, onClo
                 onFallback()
             }
         }, ContextCompat.getMainExecutor(context))
-        onDispose { runCatching { provider?.unbindAll() } }
+        onDispose { disposed = true; runCatching { provider?.unbindAll() } }
     }
 
     fun shoot() {

@@ -27,4 +27,16 @@ class BiometricLoginTest {
         BiometricLogin.pinUsed(c, 43, 2_000 * day)
         assertFalse(BiometricLogin.pinStillFresh(c, 43, 2_000 * day - 1))
     }
+
+    @Test fun movingTheDateBackAgainAndAgainDoesNotKeepTheFingerprint() {
+        val pin = 3_000 * day
+        // Date set back to just after the PIN, after the phone had already seen a later time.
+        assertFalse(BiometricLogin.pinFresh(pin, pin + day, pin + 6 * day, -1, -1, -1, 0))
+        // Same boot: the monotonic clock says 8 days passed even if the date says 1.
+        assertFalse(BiometricLogin.pinFresh(pin, pin + day, pin + day, 5, 5, 1_000, 1_000 + 8 * day))
+        // Honest case: same boot, 2 days on both clocks.
+        assertTrue(BiometricLogin.pinFresh(pin, pin + 2 * day, pin + 2 * day, 5, 5, 1_000, 1_000 + 2 * day))
+        // After a reboot only the wall-clock checks apply.
+        assertTrue(BiometricLogin.pinFresh(pin, pin + 2 * day, pin + 2 * day, 5, 6, 1_000, 10))
+    }
 }
