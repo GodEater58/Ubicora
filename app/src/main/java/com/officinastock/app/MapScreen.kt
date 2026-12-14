@@ -99,13 +99,13 @@ private fun floorColor(kind: String): Color = when(kind) {
     "Area" -> Color(0xFF456D67)
     "Porta","Cancello" -> DoorBrown
     "Colonna" -> ColumnGrey
-    "Corridoio" -> Mint.copy(alpha=.12f)
+    "Corridoio" -> MapMint.copy(alpha=.12f)
     else -> ShelfTeal
 }
 /** 0 = calm (mint), 0.5 = attention (amber), 1 = hot (red). */
 private fun heat(t: Float): Color {
     val v=t.coerceIn(0f,1f)
-    return if(v<.5f) lerp(Mint,Amber,v*2f) else lerp(Amber,Danger,(v-.5f)*2f)
+    return if(v<.5f) lerp(MapMint,MapAmber,v*2f) else lerp(MapAmber,MapDanger,(v-.5f)*2f)
 }
 
 @Composable

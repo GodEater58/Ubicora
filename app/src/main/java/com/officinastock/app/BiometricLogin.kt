@@ -56,7 +56,7 @@ object BiometricLogin {
     fun pinStillFresh(context: Context, profileId: Long, now: Long = System.currentTimeMillis()): Boolean {
         val p = prefs(context)
         val seen = p.getLong("clock_seen", 0L)
-        if (now > seen) p.edit().putLong("clock_seen", now).apply()
+        if (now > seen + 60_000L) p.edit().putLong("clock_seen", now).apply()   // called from composition: write at most once a minute
         val boot = bootCount(context)
         return pinFresh(p.getLong("pin_at_$profileId", 0L), now, seen,
             p.getInt("pin_boot_$profileId", -2), boot, p.getLong("pin_up_$profileId", -1L), android.os.SystemClock.elapsedRealtime())
