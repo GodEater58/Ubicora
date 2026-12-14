@@ -116,7 +116,7 @@ class MainActivity: FragmentActivity() {
                 // 4.10.1: status and navigation bars follow the light/dark theme.
                 val lightTheme=UiPrefs.light
                 LaunchedEffect(lightTheme) {
-                    val bar=if(lightTheme) 0xFFF2F6F5.toInt() else 0xFF081320.toInt()
+                    val bar=if(lightTheme) 0xFFF2F2F7.toInt() else 0xFF000000.toInt()
                     @Suppress("DEPRECATION") run { window.statusBarColor=bar; window.navigationBarColor=bar }
                     window.decorView.setBackgroundColor(bar)   // behind the bars on edge-to-edge Android 15+
                     androidx.core.view.WindowCompat.getInsetsController(window,window.decorView).apply {
@@ -312,7 +312,8 @@ enum class ActivityFocus { ALL, INBOUND, OUTBOUND, LOANS }
     }
     // 4.15: no floating button over the lists; the scanner sits in the middle of the bottom bar.
     Scaffold(containerColor=Ink, bottomBar={
-        NavigationBar(containerColor=PanelBg) {
+        // 4.28: the bar is the same grey glass as the cards, with the lime only on the section you are in.
+        NavigationBar(containerColor=PanelBg,tonalElevation=0.dp) {
             listOf(Tab.HOME,Tab.STOCK,Tab.MAP,Tab.TEAM).forEach { item ->
                 val icon=when(item){
                     Tab.HOME -> Icons.Outlined.Dashboard
@@ -326,7 +327,9 @@ enum class ActivityFocus { ALL, INBOUND, OUTBOUND, LOANS }
                 // 4.15: Movimenti is a page of Articoli.
                 NavigationBarItem(selected=tab==item || (item==Tab.STOCK && tab==Tab.MOVES),onClick={go(item)},
                     icon={Icon(icon,contentDescription=item.label)},
-                    label={Text(item.label,maxLines=1)},alwaysShowLabel=true)
+                    label={Text(item.label,maxLines=1,fontWeight=androidx.compose.ui.text.font.FontWeight.Bold)},alwaysShowLabel=true,
+                    colors=NavigationBarItemDefaults.colors(selectedIconColor=Mint,selectedTextColor=Mint,indicatorColor=Mint.copy(alpha=.14f),
+                        unselectedIconColor=TextSecondary,unselectedTextColor=TextSecondary))
                 if(item==Tab.STOCK) NavigationBarItem(selected=false,onClick=onScan,
                     icon={ Surface(color=Mint,shape=androidx.compose.foundation.shape.CircleShape) {
                         Icon(Icons.Outlined.QrCodeScanner,contentDescription="Scansiona QR",tint=OnMint,modifier=Modifier.padding(14.dp).size(28.dp)) } })
