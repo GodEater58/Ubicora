@@ -563,6 +563,7 @@ class StockDb(context: Context, name: String = "officina_stock_native4.db"): SQL
            WHERE i.warehouse_id=? AND m.created_at>=?
            GROUP BY day ORDER BY day""", arrayOf(warehouseId.toString(),since.toString())
     ).use{c -> buildList {while(c.moveToNext()) add(DailyActivity(c.getString(0),c.getInt(1),c.getInt(2)))}}
+    /** Consumption only: loans, site transfers and stock counts are not used up (also when they come from a satellite, "B · …"). */
     fun usageSummary(warehouseId: Long, now: Long): List<ItemUsage> {
         val d=86_400_000L
         val since90=now-90*d;val since30=now-30*d;val since7=now-7*d
@@ -573,10 +574,11 @@ class StockDb(context: Context, name: String = "officina_stock_native4.db"): SQL
              SUM(-m.delta)
              FROM movements m JOIN items i ON i.id=m.item_id
              WHERE i.warehouse_id=? AND m.created_at>=? AND m.delta<0
-             AND m.note NOT LIKE 'Assegnato a %'
-             AND m.note NOT LIKE 'Spedizione trasferimento %'
-             AND m.note NOT LIKE 'Inventario ciclico %'
-             AND m.note NOT LIKE 'Rettifica inventario:%'
+             AND m.note NOT LIKE 'Assegnato a %' AND m.note NOT LIKE '_ · Assegnato a %'
+             AND m.note NOT LIKE 'Trasferito a %' AND m.note NOT LIKE '_ · Trasferito a %'
+             AND m.note NOT LIKE 'Spedizione trasferimento %' AND m.note NOT LIKE '_ · Spedizione trasferimento %'
+             AND m.note NOT LIKE 'Inventario ciclico %' AND m.note NOT LIKE '_ · Inventario ciclico %'
+             AND m.note NOT LIKE 'Rettifica inventario:%' AND m.note NOT LIKE '_ · Rettifica inventario:%'
              GROUP BY m.item_id""",
             arrayOf(since7.toString(),since30.toString(),warehouseId.toString(),since90.toString())
         ).use{c -> buildList {while(c.moveToNext()) add(ItemUsage(c.getLong(0),c.getDouble(1),c.getDouble(2),c.getDouble(3)))}}

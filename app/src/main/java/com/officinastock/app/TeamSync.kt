@@ -348,9 +348,12 @@ class TeamSync(private val stock: StockDb) {
             val owner = sql.rawQuery("SELECT device_uid FROM team_sync_peers WHERE letter=?", arrayOf(letter)).use {
                 if (it.moveToFirst()) it.getString(0) else null }
             require(owner == null || owner == device) { "La lettera $letter è già usata da un altro telefono: scegline un'altra" }
-            val known = sql.rawQuery("SELECT 1 FROM team_sync_peers WHERE device_uid=?", arrayOf(device)).use { it.moveToFirst() }
-            if (known) sql.update("team_sync_peers", ContentValues().apply { put("letter", letter) }, "device_uid=?", arrayOf(device))
-            else sql.insertOrThrow("team_sync_peers", null, ContentValues().apply { put("device_uid", device); put("letter", letter) })
+            val previous = sql.rawQuery("SELECT letter FROM team_sync_peers WHERE device_uid=?", arrayOf(device)).use {
+                if (it.moveToFirst()) it.getString(0) else null }
+            if (previous != null) {
+                sql.update("team_sync_peers", ContentValues().apply { put("letter", letter) }, "device_uid=?", arrayOf(device))
+                moveScope(sql, previous, letter)
+            } else sql.insertOrThrow("team_sync_peers", null, ContentValues().apply { put("device_uid", device); put("letter", letter) })
             sql.setTransactionSuccessful()
         } finally { sql.endTransaction() }
         return JoinAccepted(letter, usedCode)
@@ -766,8 +769,10 @@ class TeamSync(private val stock: StockDb) {
             require(owner == null || owner == device) { "La lettera $letter è già di un altro telefono: ricollega il satellite con un'altra lettera" }
             if (known == null) sql.insertOrThrow("team_sync_peers", null, ContentValues().apply {
                 put("device_uid", device); put("letter", letter) })
-            else if (known.first != letter) sql.update("team_sync_peers", ContentValues().apply { put("letter", letter) },
-                "device_uid=?", arrayOf(device))
+            else if (known.first != letter) {
+                sql.update("team_sync_peers", ContentValues().apply { put("letter", letter) }, "device_uid=?", arrayOf(device))
+                moveScope(sql, known.first, letter)
+            }
             var processed = known?.second ?: 0L
             // 4.15: movements applied from this file belong to that satellite (rolled back with the transaction on failure).
             TeamSyncSchema.put(sql, "actor", letter)
@@ -813,8 +818,11 @@ class TeamSync(private val stock: StockDb) {
                         val entry = raw.startsWith("Trasferito da ")
                         val failure = if (entry && transferOutFailed) "l'uscita dall'altra sede non è stata applicata"
                             else if (itemId == null) "articolo sconosciuto"
-                            else if (e.getDouble("delta") > 0 && outside(itemId) && !e.getString("note").startsWith("Annullato") &&
-                                !e.getString("note").startsWith("Restituito")) "carico fuori dal reparto $letter"
+                            else if (e.getDouble("delta") > 0 && outside(itemId) && !raw.startsWith("Annullato") &&
+                                !raw.startsWith("Restituito")) "carico fuori dal reparto $letter"
+                            // The note is written by the satellite: a return outside its department may only give back what it took.
+                            else if (e.getDouble("delta") > 0 && outside(itemId) && e.getDouble("delta") > withdrawnBy(sql, letter, itemId!!) + 1e-9)
+                                "reso fuori reparto superiore a quanto prelevato da $letter"
                             else runCatching {
                             stock.applyTeamMovement(sql, itemId, e.getDouble("delta"), note, e.getLong("at"))
                         }.exceptionOrNull()?.let { it.message ?: "movimento non applicabile" }
@@ -823,7 +831,12 @@ class TeamSync(private val stock: StockDb) {
                                 "${signed(e.getDouble("delta"))} «${e.getString("note").take(80)}» non applicato: $failure"); conflicts++
                             // The entry was refused after its exit went through: the exit is put back.
                             if (entry) transferOut?.let { (outItem, outDelta) -> runCatching {
-                                stock.applyTeamMovement(sql, outItem, -outDelta, "$letter · Annullato: trasferimento non arrivato", System.currentTimeMillis()) } }
+                                stock.applyTeamMovement(sql, outItem, -outDelta, "$letter · Annullato: trasferimento non arrivato", System.currentTimeMillis()) }
+                                .onFailure {
+                                    // Without this the exit stays applied and the source site silently loses stock.
+                                    conflict(sql, letter, itemLabel(sql, outItem, e.getString("item")),
+                                        "uscita del trasferimento non ripristinata: ${it.message ?: "errore"}"); conflicts++
+                                } }
                         }
                         val exit = raw.startsWith("Trasferito a ")
                         transferOut = if (exit && failure == null && itemId != null) itemId to e.getDouble("delta") else null
@@ -1229,6 +1242,20 @@ class TeamSync(private val stock: StockDb) {
     private fun itemId(sql: SQLiteDatabase, warehouseId: Long, uid: String): Long? =
         if (uid.isEmpty()) null else sql.rawQuery("SELECT id FROM items WHERE uid=? AND warehouse_id=?", arrayOf(uid, warehouseId.toString()))
             .use { if (it.moveToFirst()) it.getLong(0) else null }
+    /** Department rights belong to the phone, not to the letter: a phone that changes letter keeps its limits. */
+    private fun moveScope(sql: SQLiteDatabase, from: String, to: String) {
+        if (from == to) return
+        val scope = TeamSyncSchema.setting(sql, "scope:$from")
+        sql.delete("team_sync_settings", "key=?", arrayOf("scope:$from"))
+        if (scope != null) TeamSyncSchema.put(sql, "scope:$to", scope)
+        else sql.delete("team_sync_settings", "key=?", arrayOf("scope:$to"))
+    }
+
+    /** Net quantity of [itemId] taken out by the satellite [letter] (its movements carry the "letter · " prefix). */
+    private fun withdrawnBy(sql: SQLiteDatabase, letter: String, itemId: Long): Double =
+        sql.rawQuery("SELECT -COALESCE(SUM(delta),0) FROM movements WHERE item_id=? AND note LIKE ?",
+            arrayOf(itemId.toString(), "$letter · %")).use { if (it.moveToFirst()) it.getDouble(0) else 0.0 }
+
     private fun itemLabel(sql: SQLiteDatabase, itemId: Long?, uid: String): String =
         itemId?.let { id -> sql.rawQuery("SELECT sku,name FROM items WHERE id=?", arrayOf(id.toString())).use {
             if (it.moveToFirst()) "${it.getString(0)} · ${it.getString(1)}" else null } } ?: "Articolo ${uid.take(8)}"
