@@ -848,7 +848,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                             }
                             drawPath(arrow,color)
                             labelPaint.textSize=labelPx*.85f; labelPaint.color=android.graphics.Color.WHITE
-                            val half=labelPaint.measureText(text)/2f+4f; val tx=m.x.coerceIn(half,maxOf(half,size.width-half))
+                            val tx=m.x.coerceIn(labelPaint.measureText(text)/2f+4f,size.width-labelPaint.measureText(text)/2f-4f)
                             val ty=if(m.y>size.height/2f) m.y-edge*.9f else m.y+edge*1.2f
                             drawIntoCanvas { cv -> cv.nativeCanvas.drawText(text,tx,ty,labelPaint) }
                         }
@@ -868,10 +868,9 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                     }
                     drawIntoCanvas { cv ->
                         // Zoomed in, the room size stays readable: the rulers are kept inside the screen.
-                        // 4.27.1: with the keyboard and the results open the plan can be a few pixels tall: every clamp keeps max>=min.
-                        val rx=(topLeft.x+sizeFloor.width/2f).coerceIn(60f,maxOf(60f,size.width-60f)); val ry=(topLeft.y-14f).coerceIn(rulerPx+4f,maxOf(rulerPx+4f,size.height-4f))
+                        val rx=(topLeft.x+sizeFloor.width/2f).coerceIn(60f,maxOf(60f,size.width-60f)); val ry=(topLeft.y-14f).coerceIn(rulerPx+4f,size.height-4f)
                         cv.nativeCanvas.drawText(numberM(camera.shownWidth),rx,ry,rulerPaint)
-                        val vx=(topLeft.x-15f).coerceIn(rulerPx+4f,maxOf(rulerPx+4f,size.width-4f)); val heightLabel=numberM(camera.shownHeight)
+                        val vx=(topLeft.x-15f).coerceIn(rulerPx+4f,size.width-4f); val heightLabel=numberM(camera.shownHeight)
                         // Zoomed in, both rulers get pushed to the top-left corner: keep the vertical one below the horizontal one.
                         val vyMin=maxOf(60f,ry+rulerPaint.measureText(heightLabel)/2f+12f)
                         val vy=(topLeft.y+sizeFloor.height/2f).coerceIn(vyMin,maxOf(vyMin,size.height-60f))
