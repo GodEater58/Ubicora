@@ -35,7 +35,7 @@ jobs:
           disable-animations: true
           script: |
             chmod +x ./gradlew
-            ./gradlew --no-daemon :app:connectedDebugAndroidTest > device-tests.log 2>&1 || { tail -80 device-tests.log; exit 1; }
+            ./gradlew --no-daemon :app:connectedDebugAndroidTest > device-tests.log 2>&1 || { tail -80 device-tests.log; echo '--- crash log ---'; adb logcat -d -b crash | head -150; exit 1; }
       - name: Show failures
         if: failure()
         shell: bash
