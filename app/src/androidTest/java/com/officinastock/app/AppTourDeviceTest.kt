@@ -101,7 +101,11 @@ class AppTourDeviceTest {
         // 4.27.0: typing in the map search crashed the app on a phone.
         tab("Mappa")
         val name = onModel { m -> m.ui.items.first { it.placementId != null }.name }
+        // Text input needs the field focused and the keyboard up: let the clock run for this step only.
+        compose.mainClock.autoAdvance = true
+        compose.onAllNodes(hasSetTextAction()).onFirst().performClick()
         compose.onAllNodes(hasSetTextAction()).onFirst().performTextInput(name.take(4))
+        compose.mainClock.autoAdvance = false
         repeat(40) { compose.mainClock.advanceTimeBy(50); Thread.sleep(20) }
         waitFor("risultati della ricerca sulla mappa") { shown(name) }
         compose.onAllNodesWithText(name, useUnmergedTree = true).onFirst().performClick()
