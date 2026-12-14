@@ -10,6 +10,10 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -143,6 +147,20 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
     var zoom by remember(warehouse.id){mutableFloatStateOf(savedCamera.first)}
     var panX by remember(warehouse.id){mutableFloatStateOf(savedCamera.second)}
     var panY by remember(warehouse.id){mutableFloatStateOf(savedCamera.third)}
+    // 4.27: "animations off" in the system settings means no fly, no rings, no fade.
+    val motion=remember { android.provider.Settings.Global.getFloat(context.contentResolver,android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f)>0f }
+    var flyJob by remember(warehouse.id){mutableStateOf<kotlinx.coroutines.Job?>(null)}
+    /** 4.27: the camera glides to its target instead of jumping; any touch on the plan stops it. */
+    fun flyTo(z:Float,px:Float,py:Float) {
+        flyJob?.cancel()
+        if(!motion) { zoom=z;panX=px;panY=py; return }
+        val z0=zoom;val x0=panX;val y0=panY
+        flyJob=scope.launch {
+            Animatable(0f).animateTo(1f,tween(650,easing=FastOutSlowInEasing)) {
+                zoom=z0+(z-z0)*value;panX=x0+(px-x0)*value;panY=y0+(py-y0)*value
+            }
+        }
+    }
     var canvasW by remember{mutableFloatStateOf(0f)}
     var canvasH by remember{mutableFloatStateOf(0f)}
     var detailsId by remember(warehouse.id){mutableStateOf<Long?>(null)}
@@ -213,11 +231,13 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
             val cam=viewport(canvasW,canvasH,z,0f,0f,marginPx)
             val at=cam.toScreen(PointMetres(p.x,p.y))
             val pan=cam.clampedPan(canvasW/2f-at.x,canvasH/2f-at.y)
-            zoom=z;panX=pan.x;panY=pan.y
+            flyTo(z,pan.x,pan.y)
         }
         model.acknowledgeMapFocus()
     }
     LaunchedEffect(highlightId) { if(highlightId!=null) { delay(5000);highlightId=null } }
+    // 4.27: the shelf of the article found gets the same 5 s of radar rings.
+    LaunchedEffect(foundPlace?.id) { foundPlace?.let { highlightId=it.id } }
     // 4.20: "Dov'è sulla mappa" from an article.
     LaunchedEffect(state.mapFindItemId) {
         val id=state.mapFindItemId ?: return@LaunchedEffect
@@ -228,7 +248,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
     var framed by remember(warehouse.id){mutableStateOf(false)}
     LaunchedEffect(lit,walk?.from?.id,canvasW,canvasH,turned) {
         // Search closed: back to the whole plan, as it was before the search framed the results.
-        if(lit.isEmpty()) { if(framed) { zoom=1f;panX=0f;panY=0f;framed=false }; return@LaunchedEffect }
+        if(lit.isEmpty()) { if(framed) { flyTo(1f,0f,0f);framed=false }; return@LaunchedEffect }
         if(canvasW<=0f || canvasH<=0f) return@LaunchedEffect
         val boxes=state.placements.filter{it.id in lit}+listOfNotNull(walk?.from)
         if(boxes.isEmpty()) return@LaunchedEffect
@@ -237,12 +257,14 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
             boxes.minOf{it.x-maxOf(it.width,it.depth)/2f}-pad,boxes.minOf{it.y-maxOf(it.width,it.depth)/2f}-pad,
             boxes.maxOf{it.x+maxOf(it.width,it.depth)/2f}+pad,boxes.maxOf{it.y+maxOf(it.width,it.depth)/2f}+pad,
             maxZoom=if(found!=null) 2.6f else 2f)
-        zoom=fit.zoom;panX=fit.panX;panY=fit.panY;framed=true
+        flyTo(fit.zoom,fit.panX,fit.panY);framed=true
     }
     // Animate only while a structure is highlighted: no continuous redraw otherwise.
     // The State is read only inside the Canvas, so the pulse redraws the plan without recomposing the whole screen.
-    val pulseState:State<Float>?=if(highlightId!=null) rememberInfiniteTransition(label="focus").animateFloat(0f,1f,
-        infiniteRepeatable(tween(900),RepeatMode.Reverse),label="pulse") else null
+    val pulseState:State<Float>?=if(highlightId!=null && motion) rememberInfiniteTransition(label="focus").animateFloat(0f,1f,
+        infiniteRepeatable(tween(1800,easing=LinearEasing),RepeatMode.Restart),label="radar") else null
+    // 4.27: the other structures fade out while searching instead of switching off at once.
+    val dimState=animateFloatAsState(if(dimming) 1f else 0f,tween(if(motion) 350 else 0),label="dim")
     val pdfLauncher=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         if(uri!=null) scope.launch {
             val failure=withContext(Dispatchers.IO) { runCatching {
@@ -442,6 +464,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                     var lastTapPos=PointMetres(0f,0f)
                     awaitEachGesture {
                         val down=awaitFirstDown(requireUnconsumed=false)
+                        flyJob?.cancel()   // the hand wins over a camera still gliding
                         val cameraNow=viewport(size.width.toFloat(),size.height.toFloat(),zoom,panX,panY,34.dp.toPx())
                         val initial=PointMetres(down.position.x,down.position.y)
                         val startWorld=cameraNow.bounded(cameraNow.toWorld(initial))
@@ -631,19 +654,21 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                         val selected=f.id==selectedId
                         val items=mapItems[f.id].orEmpty()
                         val isLit=f.id in lit
-                        val faded=dimming && !isLit && f.id!=walk?.from?.id   // the door where the walk starts stays visible
-                        val fill=when {
+                        // The door where the walk starts stays visible. fadeT also runs back to 0 once the search is closed.
+                        val fadeT=if(!isLit && f.id!=walk?.from?.id) dimState.value else 0f
+                        val faded=fadeT>.5f
+                        val base=when {
                             isLit -> Color(0xFF4A3A1A)
-                            faded -> Color(0xFF1B2D40)
                             !f.holdsStock -> floorColor(f.kind)
                             layer==MapLayer.NORMAL -> StockNeutral
                             layer==MapLayer.EMPTY -> if(items.isEmpty()) MapAmber.copy(alpha=.85f) else Idle
                             else -> (layerValues[f.id] ?: 0f).let { v -> if(v<=0f) Idle else heat(v/layerMax) }
                         }
+                        val fill=if(fadeT>0f) lerp(base,Color(0xFF1B2D40),fadeT) else base
                         rotate(f.rotation+camera.turnDegrees,pivot=center){
                             val box=Offset(center.x-fw/2,center.y-fh/2)
                             val drawnAsLine=f.kind=="Cancello"   // 4.20.1: the gate is a line across the opening, not a block
-                            if(f.kind!="Corridoio" && !faded && !drawnAsLine)drawRoundRect(Color.Black.copy(alpha=.32f),topLeft=Offset(box.x+3f,box.y+4f),size=Size(fw,fh),cornerRadius=CornerRadius(5f))
+                            if(f.kind!="Corridoio" && !faded && !drawnAsLine)drawRoundRect(Color.Black.copy(alpha=.32f*(1f-fadeT)),topLeft=Offset(box.x+3f,box.y+4f),size=Size(fw,fh),cornerRadius=CornerRadius(5f))
                             if(!drawnAsLine || faded) drawRoundRect(if(drawnAsLine) fill.copy(alpha=.35f) else fill,topLeft=box,size=Size(fw,fh),cornerRadius=CornerRadius(5f))
                             if(f.id in guide.done) {
                                 drawRoundRect(MapMint.copy(alpha=.30f),topLeft=box,size=Size(fw,fh),cornerRadius=CornerRadius(5f))
@@ -685,8 +710,17 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                             } else if(f.kind=="Corridoio") drawRoundRect(Color.White.copy(alpha=.25f),topLeft=box,size=Size(fw,fh),cornerRadius=CornerRadius(5f),
                                 style=Stroke(width=1.2f,pathEffect=PathEffect.dashPathEffect(floatArrayOf(10f,7f))))
                             if(selected)drawRoundRect(MapAmber.copy(alpha=.17f),topLeft=Offset(box.x-6f,box.y-6f),size=Size(fw+12,fh+12),cornerRadius=CornerRadius(10f),style=Stroke(width=1.3f))
-                            if(f.id==highlightId) { val pulse=pulseState?.value ?: 0f; drawRoundRect(MapAmber.copy(alpha=.25f+.5f*pulse),topLeft=Offset(box.x-10f-8f*pulse,box.y-10f-8f*pulse),
-                                size=Size(fw+20f+16f*pulse,fh+20f+16f*pulse),cornerRadius=CornerRadius(14f),style=Stroke(width=3f)) }
+                            if(f.id==highlightId) {
+                                // 4.27: radar: two rings leave the shelf half a beat apart and fade as they grow.
+                                val phase=pulseState?.value
+                                for(k in 0..1) {
+                                    val t=if(phase==null) .25f else (phase+k*.5f)%1f
+                                    if(phase==null && k==1) break
+                                    val grow=3.dp.toPx()+22.dp.toPx()*t
+                                    drawRoundRect(MapAmber.copy(alpha=.8f*(1f-t)),topLeft=Offset(box.x-grow,box.y-grow),
+                                        size=Size(fw+2*grow,fh+2*grow),cornerRadius=CornerRadius(4.dp.toPx()+grow*.4f),style=Stroke(width=1.5.dp.toPx()))
+                                }
+                            }
                         }
                     }
                     // 4.20: names beside the structures, without boxes, never over a structure or another name.
