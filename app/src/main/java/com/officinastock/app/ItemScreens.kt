@@ -376,7 +376,7 @@ private fun EditItemDetailsDialog(
             }
             ArticlePhotoField(savedPhoto=item.photoFile,selectedUri=null,
                 onSelected={ },onApply={uri->model.replaceItemPhoto(item.id,uri)},
-                onRemoveSaved={model.removeItemPhoto(item.id)},busy=model.ui.busy)
+                onRemoveSaved={model.removeItemPhoto(item.id)},busy=model.ui.busy,heroShown=item.photoFile!=null)
             Text("ARTICOLO",fontSize=12.sp,fontWeight=FontWeight.Bold,letterSpacing=.6.sp,color=TextSecondary,
                 modifier=Modifier.padding(start=4.dp,top=6.dp))
             val listShape=RoundedCornerShape(22.dp)

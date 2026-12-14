@@ -4,6 +4,7 @@ Dalla più recente. Ogni voce rimanda alle note complete.
 
 | Versione | Novità principali |
 |---|---|
+| [4.29.1](CHANGELOG_4_29_1.md) | foto della scheda una sola volta; percorso 3D inquadrato e luminoso. |
 | [4.29.0](CHANGELOG_4_29_0.md) | mappa 3D, nuova scheda articolo, pagine senza barra grigia, «Strati» diventa «Vista». |
 | [4.28.0](CHANGELOG_4_28_0.md) | «Nucleo»: stile Apple, Oggi con salute e widget, Cerca o chiedi con voce, faro e distanza sulla mappa, nuova lente di scansione. |
 | [4.27.1](CHANGELOG_4_27_1.md) | crash della ricerca sulla mappa con la tastiera aperta; errore dell'ultima chiusura mostrato alla riapertura. |

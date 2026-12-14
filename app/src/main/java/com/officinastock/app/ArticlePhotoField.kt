@@ -34,7 +34,9 @@ import kotlinx.coroutines.withContext
 @Composable
 fun ArticlePhotoField(
     savedPhoto: String?, selectedUri: String?, onSelected: (String?) -> Unit,
-    onApply: ((String) -> Unit)?, onRemoveSaved: (() -> Unit)?,busy: Boolean=false
+    onApply: ((String) -> Unit)?, onRemoveSaved: (() -> Unit)?,busy: Boolean=false,
+    /** 4.29.1: the card already shows the saved photo large on top: here only the buttons (and a new shot to confirm). */
+    heroShown: Boolean=false
 ) {
     val context=LocalContext.current
     val editingExisting=(onApply!=null)
@@ -95,8 +97,9 @@ fun ArticlePhotoField(
     }.value
 
     Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        Text("FOTO ARTICOLO",color=Mint,fontWeight=FontWeight.Bold,fontSize=11.sp)
-        if(shownPhoto!=null) {
+        if(!heroShown) Text("FOTO ARTICOLO",color=Mint,fontWeight=FontWeight.Bold,fontSize=11.sp)
+        if(heroShown && pending==null) Unit
+        else if(shownPhoto!=null) {
             Image(shownPhoto.asImageBitmap(),contentDescription="Foto dell'articolo",
                 modifier=Modifier.fillMaxWidth().aspectRatio(PhotoFiles.CARD_ASPECT).clip(RoundedCornerShape(14.dp)),
                 contentScale=ContentScale.Crop)
