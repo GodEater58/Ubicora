@@ -86,7 +86,8 @@ class AppTourDeviceTest {
         waitFor("schermata iniziale") { shown("Crea azienda") }
         compose.onNodeWithText("Nome dell'azienda (es. Officina Rossi)").performTextInput("Azienda prova")
         compose.onNodeWithText("PIN locale · 4–8 cifre").performTextInput("1234")
-        compose.onNodeWithText("Crea azienda").performClick()
+        // With the keyboard up the button can sit below the fold: the click goes through its semantics, not a screen point.
+        compose.onNodeWithText("Crea azienda").performSemanticsAction(SemanticsActions.OnClick)
         waitFor("creazione azienda") { shown("Dove lavoriamo?") }
 
         onModel { it.createWarehouse("Magazzino prova", "Sede") }; settle("magazzino")
