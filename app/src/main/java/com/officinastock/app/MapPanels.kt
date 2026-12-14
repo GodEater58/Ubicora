@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.sp
     }
     // The hits of the other sites belong to this search: they go with it, so Articoli never shows them for another one.
     DisposableEffect(Unit) { onDispose { model.searchOtherSites("") } }
-    Surface(shape = RoundedCornerShape(20.dp), color = PanelBg, modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = RoundedCornerShape(26.dp), color = GlassFill, border = BorderStroke(1.dp, GlassEdge), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
             if (results.isEmpty) {
                 Text("Nessun articolo o scaffale con «${query.trim()}» in questa sede.", color = TextSecondary, fontSize = 14.sp,
@@ -81,14 +81,14 @@ import androidx.compose.ui.unit.sp
 }
 
 /** 4.20 "Dov'è": the article, its exact place with the shelf seen from the front, and what to do. */
-@Composable fun FoundPanel(item: StockItem, place: Placement?, placements: List<Placement>, onPick: () -> Unit, onOpen: () -> Unit,
+@Composable fun FoundPanel(item: StockItem, place: Placement?, placements: List<Placement>, walk: MapWalk?, onPick: () -> Unit, onOpen: () -> Unit,
                            onShelf: () -> Unit, onPlace: () -> Unit) {
-    Surface(color = PanelBg, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), modifier = Modifier.fillMaxWidth()) {
+    Surface(color = GlassFill, shape = RoundedCornerShape(28.dp), border = BorderStroke(1.dp, GlassEdge), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (item.photoFile != null) ArticleThumbnail(item.photoFile)
                 Column(Modifier.weight(1f)) {
-                    Text(item.name, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(item.name, fontSize = 16.sp, fontFamily = Display, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (item.note.isNotBlank()) Text(item.note, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text("${item.sku} · ${item.category}", fontSize = 13.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -106,6 +106,7 @@ import androidx.compose.ui.unit.sp
             } else {
                 Text(MapRoute.placeText(place, item),
                     fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Sky, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                MapRoute.distanceText(walk)?.let { Text(it, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Mint) }
                 if (place.hasPositions) Surface(onClick = onShelf, color = Color.Transparent, modifier = Modifier.fillMaxWidth()) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         ShelfMiniGrid(place, item, Modifier.fillMaxWidth())
@@ -114,8 +115,10 @@ import androidx.compose.ui.unit.sp
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(onClick = onPick, enabled = item.quantity > 0.0, modifier = Modifier.weight(2f).heightIn(min = 56.dp),
-                        shape = RoundedCornerShape(16.dp)) { Text("Preleva", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
-                    OutlinedButton(onClick = onOpen, modifier = Modifier.weight(1f).heightIn(min = 56.dp), shape = RoundedCornerShape(16.dp)) { Text("Scheda") }
+                        shape = RoundedCornerShape(18.dp), colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = OnMint)) {
+                        Text("Preleva", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                    OutlinedButton(onClick = onOpen, modifier = Modifier.weight(1f).heightIn(min = 56.dp), shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, Sky), colors = ButtonDefaults.outlinedButtonColors(contentColor = Sky)) { Text("Scheda") }
                 }
             }
         }

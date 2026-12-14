@@ -91,6 +91,7 @@ private val Idle = Color(0xFF2B3A47)
 private val StockNeutral = Color(0xFF2A4256)
 /** The plan canvas is always dark, so its accents keep the dark-theme values even when the app is in the light theme. */
 private val MapAmber = Color(0xFFFFC978)
+private val MapLime = Color(0xFFC8FF3E)
 private val MapMint = Color(0xFF2DDEB3)
 private val MapSky = Color(0xFF6DC8F1)
 private val MapDanger = Color(0xFFFF8387)
@@ -720,9 +721,18 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                                     val t=if(phase==null) .25f else (phase+k*.5f)%1f
                                     if(phase==null && k==1) break
                                     val grow=3.dp.toPx()+22.dp.toPx()*t
-                                    drawRoundRect(MapAmber.copy(alpha=.8f*(1f-t)),topLeft=Offset(box.x-grow,box.y-grow),
+                                    drawRoundRect(MapLime.copy(alpha=.8f*(1f-t)),topLeft=Offset(box.x-grow,box.y-grow),
                                         size=Size(fw+2*grow,fh+2*grow),cornerRadius=CornerRadius(4.dp.toPx()+grow*.4f),style=Stroke(width=1.5.dp.toPx()))
                                 }
+                            }
+                        }
+                        if(f.id==highlightId && !faded) {
+                            // Beacon: a vertical light beam on screen (not rotated with the shelf), pulsing with the radar.
+                            val beamW=minOf(fw,fh)*.6f; val beamH=minOf(maxOf(fw,fh)*3f,center.y)
+                            if(beamW>0f && beamH>1f) {
+                                val a=pulseState?.value?.let{ .55f+.4f*(.5f-.5f*kotlin.math.cos(it*2f*Math.PI.toFloat())) } ?: .75f
+                                drawRect(Brush.verticalGradient(listOf(Color.Transparent,MapLime.copy(alpha=a)),startY=center.y-beamH,endY=center.y),
+                                    topLeft=Offset(center.x-beamW/2f,center.y-beamH),size=Size(beamW,beamH))
                             }
                         }
                     }
@@ -989,7 +999,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                 }
             }
         }else if(!guiding && found!=null){
-            FoundPanel(found,foundPlace,state.placements,
+            FoundPanel(found,foundPlace,state.placements,walk,
                 onPick={quickPick=found.id},
                 onOpen={openItemId=found.id},
                 onShelf={ foundPlace?.let { model.openShelf(it.id) } },

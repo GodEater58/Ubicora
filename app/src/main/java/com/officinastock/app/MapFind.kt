@@ -63,10 +63,27 @@ data class MapWalk(val from: Placement, val path: List<PointMetres>, val to: Pla
     /** 4.20.1: where the walk starts: the middle of the opening of [from]. */
     val start: PointMetres get() = path.first()
     /** Length of the drawn path, in metres. */
-    val metres: Float get() = path.zipWithNext { a, b -> kotlin.math.hypot(b.x - a.x, b.y - a.y) }.sum()
+    val metres: Float get() = MapRoute.lengthMetres(path)
 }
 
 object MapRoute {
+    /** Length of a path of points in metres: the sum of its segments. */
+    fun lengthMetres(path: List<PointMetres>): Float = path.zipWithNext { a, b -> kotlin.math.hypot(b.x - a.x, b.y - a.y) }.sum()
+
+    /** Average step length in metres. */
+    const val STEP_METRES = .75f
+
+    /** Steps for a distance in metres. */
+    fun steps(metres: Float): Int = (metres / STEP_METRES).roundToInt()
+
+    /** "12 m · ≈ 16 passi": one decimal under 10 m, whole metres above; null when there is no usable path. */
+    fun distanceText(walk: MapWalk?): String? {
+        val m = walk?.metres ?: return null
+        if (!m.isFinite() || walk.path.size < 2) return null
+        val shown = if (m < 10f) String.format(Locale.ITALY, "%.1f", m) else m.roundToInt().toString()
+        return "$shown m · ≈ ${steps(m)} passi"
+    }
+
     /** The door or gate called "ingresso" (or entrance, entrata), else the one nearest to [target], else null. */
     fun entrance(placements: List<Placement>, target: Placement?): Placement? {
         val doors = placements.filter { PlacementKinds.isPassage(it.kind) && it.id != target?.id }
