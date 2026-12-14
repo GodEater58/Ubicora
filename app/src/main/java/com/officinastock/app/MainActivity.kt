@@ -94,9 +94,20 @@ class MainActivity: FragmentActivity() {
     }
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(this)
         externalActivityPending=savedInstanceState?.getBoolean("externalActivityPending") ?: false
         UiPrefs.init(this)
         if(savedInstanceState==null) readTagIntent(intent)
+        // 4.27.1: the error of the last closing, shown once with «Copia» (screenshots may be blocked).
+        if(savedInstanceState==null) CrashLog.take(this)?.let { report ->
+            android.app.AlertDialog.Builder(this).setTitle("Ubicora si era chiusa per un errore")
+                .setMessage("Copia il testo e mandalo a chi segue l'app.\n\n"+report.take(1500))
+                .setPositiveButton("Copia") { _,_ ->
+                    getSystemService(android.content.ClipboardManager::class.java)
+                        ?.setPrimaryClip(android.content.ClipData.newPlainText("Errore Ubicora",report))
+                }
+                .setNegativeButton("Chiudi",null).show()
+        }
         // Screens are protected unless the user allows screenshots (Impostazioni › Visualizzazione).
         if(!UiPrefs.screenshots) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
