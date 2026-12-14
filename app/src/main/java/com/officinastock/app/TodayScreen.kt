@@ -279,7 +279,7 @@ object TodayTasks {
 @Composable private fun TodayWidget(icon: androidx.compose.ui.graphics.vector.ImageVector, value: String, label: String, subtitle: String,
     color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val shape = RoundedCornerShape(26.dp)
-    Column(modifier.heightIn(min = 128.dp).todayGlass(shape).clip(shape).clickable(onClickLabel = "Apri $label", onClick = onClick).padding(16.dp)) {
+    Column(modifier.heightIn(min = 140.dp).todayGlass(shape).clip(shape).clickable(onClickLabel = "Apri $label", onClick = onClick).padding(16.dp)) {
         Box(Modifier.size(34.dp).clip(CircleShape).background(color.copy(alpha = .16f)), contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(18.dp))
         }
@@ -288,7 +288,7 @@ object TodayTasks {
         Text(value, fontFamily = Display, fontSize = if (value.length > 4) 22.sp else 30.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1,
             overflow = TextOverflow.Ellipsis)
         Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
-        Text(subtitle, color = TextSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(subtitle, color = TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -355,11 +355,13 @@ object TodayTasks {
 /** State of the team in one line (text, needs attention); it feeds the Squadra widget. */
 private fun teamStatus(team: TeamSyncStatus): Pair<String, Boolean> {
     val central = team.role == TeamRole.CENTRAL
-    val stale = team.lastSync == 0L || System.currentTimeMillis() - team.lastSync > 2 * 86_400_000L
+    // A central with no satellites yet has nothing to sync with: not a warning.
+    val stale = !(central && team.peers.isEmpty()) && (team.lastSync == 0L || System.currentTimeMillis() - team.lastSync > 2 * 86_400_000L)
     val warn = team.conflicts.isNotEmpty() || (!central && team.pending > 0) || stale
     val text = when {
         team.conflicts.isNotEmpty() -> "${team.conflicts.size} ${if (team.conflicts.size == 1) "conflitto" else "conflitti"} da rivedere"
-        central -> "Telefono centrale · ${team.peers.size} ${if (team.peers.size == 1) "satellite" else "satelliti"}"
+        central && team.peers.isEmpty() -> "Centrale · nessun satellite"
+        central -> "Centrale · ${team.peers.size} ${if (team.peers.size == 1) "satellite" else "satelliti"}"
         team.pending > 0 -> "Satellite ${team.letter} · ${team.pending} ${if (team.pending == 1) "modifica" else "modifiche"} da inviare"
         stale -> if (team.lastSync == 0L) "Satellite ${team.letter} · mai sincronizzato" else "Satellite ${team.letter} · ultimo scambio ${ago(team.lastSync)}"
         else -> "Satellite ${team.letter} · tutto inviato"

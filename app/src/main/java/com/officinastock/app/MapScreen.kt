@@ -70,8 +70,9 @@ private enum class MapLayer(val label: String, val legend: String) {
     ACTIVITY("Più usati", "Movimenti negli ultimi 30 giorni"),
     EMPTY("Vuote", "Strutture senza articoli assegnati")
 }
-private val FloorBackground = Color(0xFF0C1B2A)
-private val FloorFill = Color(0xFF152C3A)
+// 4.28 «Nucleo»: graphite floor (it was navy), so the plan sits in the black of the app and the lime stands out.
+private val FloorBackground = Color(0xFF0B0C0E)
+private val FloorFill = Color(0xFF16181B)
 private val ShelfTeal = Color(0xFF267C80)
 private val CabinetBlue = Color(0xFF48668D)
 private val BenchGold = Color(0xFFA47745)
@@ -86,9 +87,9 @@ private fun snapTolerance(hookPx: Float, scale: Float, from: PointMetres?, raw: 
 }
 private val DoorBrown = Color(0xFF8B6B4A)
 private val ColumnGrey = Color(0xFF59646E)
-private val Idle = Color(0xFF2B3A47)
+private val Idle = Color(0xFF2A2D32)
 /** 4.23: every place that holds stock has one colour; colour on the plan means a state (finishing, found), never a kind. */
-private val StockNeutral = Color(0xFF2A4256)
+private val StockNeutral = Color(0xFF2E3238)
 /** The plan canvas is always dark, so its accents keep the dark-theme values even when the app is in the light theme. */
 private val MapAmber = Color(0xFFFFC978)
 private val MapLime = Color(0xFFC8FF3E)
@@ -352,7 +353,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                         Text(if(query.isNotBlank() && index>=0) "Risultato ${index+1} di ${results.items.size} per «${query.trim()}»" else "Dov'è",
                             fontSize=13.sp,color=TextSecondary,maxLines=1,overflow=TextOverflow.Ellipsis)
                         Text(when { foundPlace==null -> "Non ha ancora un posto"; walk!=null -> MapRoute.describe(walk); else -> foundPlace.label },
-                            fontSize=15.sp,fontWeight=FontWeight.Bold,color=Amber,maxLines=1,overflow=TextOverflow.Ellipsis)
+                            fontSize=15.sp,fontWeight=FontWeight.Bold,color=Mint,maxLines=1,overflow=TextOverflow.Ellipsis)
                     }
                 }
             } else {
@@ -662,7 +663,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                         val fadeT=if(f.id !in (if(dimming) lit else fadeFrom[0]) && f.id!=walk?.from?.id) dimState.value else 0f
                         val faded=fadeT>.5f
                         val base=when {
-                            isLit -> Color(0xFF4A3A1A)
+                            isLit -> Color(0xFF34420F)
                             !f.holdsStock -> floorColor(f.kind)
                             layer==MapLayer.NORMAL -> StockNeutral
                             layer==MapLayer.EMPTY -> if(items.isEmpty()) MapAmber.copy(alpha=.85f) else Idle
@@ -680,8 +681,8 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                             }
                             if(f.id==guide.next?.id || isLit) {
                                 if(!isLit) drawRoundRect(MapAmber.copy(alpha=.30f),topLeft=box,size=Size(fw,fh),cornerRadius=CornerRadius(5f))
-                                drawRoundRect(MapAmber,topLeft=box,size=Size(fw,fh),cornerRadius=CornerRadius(5f),style=Stroke(width=4f))
-                                drawRoundRect(MapAmber.copy(alpha=.5f),topLeft=Offset(box.x-9f,box.y-9f),size=Size(fw+18f,fh+18f),cornerRadius=CornerRadius(12f),style=Stroke(width=2f))
+                                drawRoundRect(if(isLit) MapLime else MapAmber,topLeft=box,size=Size(fw,fh),cornerRadius=CornerRadius(5f),style=Stroke(width=4f))
+                                drawRoundRect((if(isLit) MapLime else MapAmber).copy(alpha=.5f),topLeft=Offset(box.x-9f,box.y-9f),size=Size(fw+18f,fh+18f),cornerRadius=CornerRadius(12f),style=Stroke(width=2f))
                             }
                             if(!faded) when(f.kind) {
                                 // 4.20.1: a sliding gate: the gate across the opening and, dashed, the track it slides along.
@@ -731,8 +732,12 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                             val beamW=minOf(fw,fh)*.6f; val beamH=minOf(maxOf(fw,fh)*3f,center.y)
                             if(beamW>0f && beamH>1f) {
                                 val a=pulseState?.value?.let{ .55f+.4f*(.5f-.5f*kotlin.math.cos(it*2f*Math.PI.toFloat())) } ?: .75f
-                                drawRect(Brush.verticalGradient(listOf(Color.Transparent,MapLime.copy(alpha=a)),startY=center.y-beamH,endY=center.y),
-                                    topLeft=Offset(center.x-beamW/2f,center.y-beamH),size=Size(beamW,beamH))
+                                // Three soft layers (halo, beam, core) read as light instead of a flat bar; the top fades to nothing.
+                                for((wf,af) in listOf(1.9f to .18f, 1f to .38f, .3f to .9f)) {
+                                    val w=beamW*wf
+                                    drawRect(Brush.verticalGradient(listOf(Color.Transparent,MapLime.copy(alpha=a*af*.35f),MapLime.copy(alpha=a*af)),
+                                        startY=center.y-beamH,endY=center.y),topLeft=Offset(center.x-w/2f,center.y-beamH),size=Size(w,beamH))
+                                }
                             }
                         }
                     }
@@ -771,7 +776,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                             val important=f.id in lit || f.id==selectedId || f.id==highlightId || f.id in guideIds
                             val strong=important && !(f.id in guide.done && f.id !in lit)
                             labelPaint.textSize=if(strong) selectedLabelPx else labelPx
-                            labelPaint.color=when { strong -> android.graphics.Color.rgb(255,201,120); dimming -> android.graphics.Color.rgb(132,151,169); else -> android.graphics.Color.WHITE }
+                            labelPaint.color=when { strong && f.id in lit -> android.graphics.Color.rgb(200,255,62); strong -> android.graphics.Color.rgb(255,201,120); dimming -> android.graphics.Color.rgb(132,151,169); else -> android.graphics.Color.WHITE }
                             val original=f.label.ifBlank { f.kind }
                             val maxTextWidth=(size.width*.45f).coerceAtLeast(24f)
                             var cut=original.length
