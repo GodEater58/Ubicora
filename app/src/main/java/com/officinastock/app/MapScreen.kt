@@ -220,6 +220,13 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
     androidx.activity.compose.BackHandler(enabled=found!=null) { foundItemId=null }
     androidx.activity.compose.BackHandler(enabled=found==null && query.isNotEmpty()) { query="" }
     androidx.activity.compose.BackHandler(enabled=editing && wallAnchor==null && state.locationPickItemIds==null) { mode=EditorTool.VIEW;selectedId=null;selectedWallId=null }
+    // Read-only 3D view: only in plain view mode; registered last so Back closes it first.
+    var show3d by remember(warehouse.id){mutableStateOf(false)}
+    val guidingNow=state.pickList.any{!it.done}
+    val can3d=!editing && !guidingNow && state.locationPickItemIds==null
+    val view3d=show3d && can3d
+    LaunchedEffect(can3d) { if(!can3d) show3d=false }
+    androidx.activity.compose.BackHandler(enabled=view3d) { show3d=false }
 
     LaunchedEffect(warehouse.id,zoom,panX,panY) { model.saveMapCamera(warehouse.id,zoom,panX,panY) }
     // "Mostra in pianta" and shelf QR: center, zoom and pulse the structure.
@@ -377,7 +384,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                     Box {
                         TextButton(onClick={layersMenu=true},modifier=Modifier.heightIn(min=44.dp)) {
                             Icon(Icons.Outlined.Layers,null,Modifier.size(18.dp));Spacer(Modifier.width(6.dp))
-                            Text(if(layer==MapLayer.NORMAL) "Strati" else layer.label)
+                            Text(if(layer==MapLayer.NORMAL) "Vista" else layer.label)
                         }
                         DropdownMenu(expanded=layersMenu,onDismissRequest={layersMenu=false}) {
                             MapLayer.entries.forEach { option ->
@@ -463,7 +470,8 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                     panX=adjusted.x;panY=adjusted.y
                 }
                 // One gesture owner. Unlike overlapping tap/drag handlers, this cannot steal its own wall strokes.
-                Canvas(Modifier.fillMaxSize().clipToBounds().pointerInput(mode,warehouse.id,roomWidth,roomHeight,turned) {
+                if(view3d) Map3DView(state.placements,walls,roomWidth,roomHeight,lit,walk?.path,motion,Modifier.clipToBounds())
+                else Canvas(Modifier.fillMaxSize().clipToBounds().pointerInput(mode,warehouse.id,roomWidth,roomHeight,turned) {
                     // 4.15: double tap on the empty floor.
                     var lastTapAt=0L
                     var lastTapPos=PointMetres(0f,0f)
@@ -906,6 +914,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                         IconButton(onClick={layer=MapLayer.NORMAL}) {Icon(Icons.Outlined.Close,"Torna alla pianta normale",Modifier.size(18.dp))}
                     }
                 }
+                if(view3d) AssistChip(onClick={show3d=false},label={Text("Torna a 2D")},modifier=Modifier.align(Alignment.TopCenter).padding(top=10.dp).heightIn(min=48.dp))
                 if(editing && colliding.isNotEmpty()) Surface(Modifier.align(Alignment.TopStart).padding(12.dp),shape=RoundedCornerShape(11.dp),color=Danger.copy(alpha=.2f)) {
                     Text("${colliding.size} sovrapposte",Modifier.padding(horizontal=9.dp,vertical=9.dp),fontSize=11.sp,color=Danger)
                 }
@@ -915,6 +924,9 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                 }
                 Column(Modifier.align(Alignment.BottomEnd).padding(end=10.dp,bottom=if(editing || state.locationPickItemIds!=null) 56.dp else 12.dp),
                     verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                    if(can3d && !view3d) Surface(shape=RoundedCornerShape(24.dp),color=PanelBg.copy(alpha=.97f),border=BorderStroke(1.dp,Hairline.copy(alpha=.12f))) {
+                        TextButton(onClick={show3d=true},modifier=Modifier.size(48.dp),contentPadding=PaddingValues(0.dp)) {Text("3D",fontWeight=FontWeight.Bold)}
+                    }
                     if(editing) {
                         SmallFloatingControl(Icons.Outlined.Add,"Zoom +",onClick={zoom=(zoom*1.25f).coerceAtMost(4f)})
                         SmallFloatingControl(Icons.Outlined.Remove,"Zoom -",onClick={zoom=(zoom/1.25f).coerceAtLeast(.7f)})
