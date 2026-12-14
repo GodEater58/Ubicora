@@ -77,8 +77,10 @@ object TodayTasks {
     val unlocated = u.items.count { it.placementId == null }
     val loanDays = UiPrefs.loanDays
     // 4.15: tools lent from the other phones count too.
-    val overdue = remember(u.loans, u.team.loans, loanDays) { val now = System.currentTimeMillis()
-        TodayTasks.overdueLoans(u.loans, now, loanDays) + TodayTasks.overdueTeamLoans(u.team.loans, now, loanDays) }
+    // Loans of the other phones count only when the team works on this site.
+    val teamLoans = u.team.takeIf { it.covers(u.warehouse?.id) }?.loans.orEmpty()
+    val overdue = remember(u.loans, teamLoans, loanDays) { val now = System.currentTimeMillis()
+        TodayTasks.overdueLoans(u.loans, now, loanDays) + TodayTasks.overdueTeamLoans(teamLoans, now, loanDays) }
     var askLoanDays by remember { mutableStateOf(false) }
     // Business mode: the indicators stay one tap away, closed by default, so the screen is the same for everyone.
     var showIndicators by rememberSaveable { mutableStateOf(false) }
@@ -100,7 +102,7 @@ object TodayTasks {
         val midnight = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
         u.movements.count { it.delta < 0 && it.createdAt >= midnight }
     }
-    val lent = u.loans.size + u.team.loans.size
+    val lent = u.loans.size + teamLoans.size
     val teamState = team?.let { teamStatus(it) }
     // Static blobs (no animation, battery) behind the list; only on the dark theme, where the glass has something to frost.
     Box(Modifier.fillMaxSize().drawBehind {
@@ -142,7 +144,7 @@ object TodayTasks {
                     TodayWidget(Icons.Outlined.SwapHoriz, lent.toString(), "In prestito", if (lent == 1) "utensile fuori" else "utensili fuori", Sky, Modifier.weight(1f).fillMaxHeight()) { onActivityFocus(ActivityFocus.LOANS, 0) }
                 }
                 Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TodayWidget(Icons.Outlined.ArrowUpward, withdrawnToday.toString(), "Prelievi", "oggi", Mint, Modifier.weight(1f).fillMaxHeight(), onClick = goMoves)
+                    TodayWidget(Icons.Outlined.ArrowUpward, withdrawnToday.toString(), "Prelievi", "oggi", Mint, Modifier.weight(1f).fillMaxHeight()) { onActivityFocus(ActivityFocus.OUTBOUND, 0) }
                     TodayWidget(Icons.Outlined.Groups,
                         if (team == null) "—" else if (centralPhone) team.peers.size.toString() else team.letter ?: "—", "Squadra",
                         teamState?.first ?: "Da solo", if (teamState?.second == true) Amber else TeamViolet, Modifier.weight(1f).fillMaxHeight(), onClick = goTeam)
@@ -255,7 +257,7 @@ object TodayTasks {
         Column(Modifier.weight(1f)) {
             Text("Salute delle scorte", color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 6.dp)) {
-                Text(if (health == null) "—" else (health * 100).roundToInt().toString(), fontFamily = Display, fontSize = 46.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(if (health == null) "—" else (health * 100).toInt().toString()   /* floor: 100% only when nothing is low */, fontFamily = Display, fontSize = 46.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 if (health != null) Text("%", fontFamily = Display, fontSize = 22.sp, color = TextSecondary, modifier = Modifier.padding(start = 2.dp, bottom = 6.dp))
             }
             Text(when {
@@ -285,10 +287,10 @@ object TodayTasks {
         }
         Spacer(Modifier.height(8.dp))
         Spacer(Modifier.weight(1f))
-        Text(value, fontFamily = Display, fontSize = if (value.length > 4) 22.sp else 30.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1,
+        Text(value, fontFamily = Display, fontSize = if (value.length > 3) 22.sp else 30.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1,
             overflow = TextOverflow.Ellipsis)
         Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
-        Text(subtitle, color = TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(subtitle, color = TextSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 15.sp)
     }
 }
 
@@ -361,6 +363,7 @@ private fun teamStatus(team: TeamSyncStatus): Pair<String, Boolean> {
     val text = when {
         team.conflicts.isNotEmpty() -> "${team.conflicts.size} ${if (team.conflicts.size == 1) "conflitto" else "conflitti"} da rivedere"
         central && team.peers.isEmpty() -> "Centrale · nessun satellite"
+        central && stale -> if (team.lastSync == 0L) "Centrale · mai sincronizzato" else "Centrale · ultimo scambio ${ago(team.lastSync)}"
         central -> "Centrale · ${team.peers.size} ${if (team.peers.size == 1) "satellite" else "satelliti"}"
         team.pending > 0 -> "Satellite ${team.letter} · ${team.pending} ${if (team.pending == 1) "modifica" else "modifiche"} da inviare"
         stale -> if (team.lastSync == 0L) "Satellite ${team.letter} · mai sincronizzato" else "Satellite ${team.letter} · ultimo scambio ${ago(team.lastSync)}"

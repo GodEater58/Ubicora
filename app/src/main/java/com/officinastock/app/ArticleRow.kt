@@ -51,9 +51,9 @@ import androidx.compose.ui.unit.sp
             Row(Modifier.fillMaxSize().background(if (idle) Color.Transparent else if (pick) Mint else Sky).padding(horizontal = 20.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = if (pick) Arrangement.Start else Arrangement.End) {
                 if (!idle) {
-                    Icon(if (pick) Icons.Outlined.Remove else Icons.Outlined.Add, contentDescription = null, tint = Color(0xFF07121F))
+                    Icon(if (pick) Icons.Outlined.Remove else Icons.Outlined.Add, contentDescription = null, tint = if (UiPrefs.light) Color.White else Color(0xFF0A0B0D))
                     Spacer(Modifier.width(8.dp))
-                    Text(if (pick) "Preleva 1" else "Carica 1", color = Color(0xFF07121F), fontWeight = FontWeight.Bold)
+                    Text(if (pick) "Preleva 1" else "Carica 1", color = if (UiPrefs.light) Color.White else Color(0xFF0A0B0D), fontWeight = FontWeight.Bold)
                 }
             }
         }) {

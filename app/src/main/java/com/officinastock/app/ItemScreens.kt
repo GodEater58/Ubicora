@@ -304,7 +304,7 @@ private fun EditItemDetailsDialog(
         }
     }) {
             // Nucleo card: photo hero, chips, stock, place, movement, then the article tools in one grouped list.
-            if(item.photoFile!=null) Box(Modifier.fillMaxWidth().aspectRatio(4f/3f).clip(RoundedCornerShape(28.dp))) {
+            if(item.photoFile!=null) Box(Modifier.fillMaxWidth().aspectRatio(PhotoFiles.CARD_ASPECT).clip(RoundedCornerShape(28.dp)))   // the frame card photos are shot in: no crop {
                 ArticleThumbnail(item.photoFile,Modifier.fillMaxSize(),edge=900)
             }
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -316,9 +316,11 @@ private fun EditItemDetailsDialog(
             val location=placements.firstOrNull{it.id==item.placementId}
             // 4.26: the place in one card: tap it to change it, «Mappa» to see it on the plan.
             val placeShape=RoundedCornerShape(26.dp)
+            // Only the tile and the name are the «change place» button, so TalkBack still reads «Mappa» on its own.
             Row(Modifier.fillMaxWidth().heightIn(min=72.dp).clip(placeShape).todayGlass(placeShape)
-                .clickable(onClickLabel="Cambia ubicazione",role=Role.Button){pickingLocation=true}
-                .padding(start=12.dp,end=8.dp,top=8.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                .padding(end=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).heightIn(min=72.dp).clickable(onClickLabel="Cambia ubicazione",role=Role.Button){pickingLocation=true}
+                    .padding(start=12.dp,top=8.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically) {
                 ItemPlaceTile()
                 Spacer(Modifier.width(14.dp))
                 Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically) {
@@ -326,6 +328,7 @@ private fun EditItemDetailsDialog(
                     Spacer(Modifier.width(6.dp))
                     Text(Locations.describe(location,item),color=if(location==null) Amber else TextPrimary,fontWeight=FontWeight.Bold,
                         fontSize=15.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                }
                 }
                 if(location!=null) TextButton(onClick={model.showItemOnMap(item.id);onDismiss()},modifier=Modifier.heightIn(min=48.dp),
                     colors=ButtonDefaults.textButtonColors(contentColor=Sky)) {
@@ -430,7 +433,8 @@ private fun EditItemDetailsDialog(
 @Composable private fun ItemStockCard(item:StockItem) {
     val out=item.quantity<=0.0
     val statusColor=if(out) Danger else if(item.lowStock) Amber else Mint
-    val status=if(out) "Esaurito" else if(item.lowStock) "Sotto la scorta minima" else "Sopra la scorta minima"
+    val status=when { out -> "Esaurito"; item.minimum<=0.0 -> "In giacenza"; item.quantity==item.minimum -> "Alla scorta minima"
+        item.lowStock -> "Sotto la scorta minima"; else -> "Sopra la scorta minima" }
     val scaleMax=maxOf(item.quantity,item.minimum*2,1.0)
     val target=(item.quantity/scaleMax).coerceIn(0.0,1.0).toFloat()
     val tick=(item.minimum/scaleMax).coerceIn(0.0,1.0).toFloat()

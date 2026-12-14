@@ -121,7 +121,7 @@ import kotlinx.coroutines.delay
             if (gate.accept(raw, SystemClock.elapsedRealtime())) model.handleScannedCode(raw)
         } else ScanPermissionPrompt(Modifier.align(Alignment.Center)) { askCamera.launch(Manifest.permission.CAMERA) }
         // Over the camera the frame keeps the bright lime in both themes (the light-theme green is too dark on video).
-        val frame = when (flash) { true -> ScanLime; false -> Danger; null -> ScanLime }
+        val frame = when (flash) { true -> ScanLime; false -> ScanRed; null -> ScanLime }
         ScanFrame(Modifier.align(Alignment.Center).offset(y = (-90).dp), frame, if (flash == null) 4.dp else 6.dp)
         if (flash != null) Surface(color = frame, shape = RoundedCornerShape(18.dp),
             modifier = Modifier.align(Alignment.Center).offset(y = (-226).dp)) {
@@ -246,10 +246,13 @@ private val ScanScrim = Color(0xFF0A0B0D).copy(alpha = .6f)
 }
 
 /** Four lime corners that gently breathe and a Sky laser sweeping up and down; both still when animations are off. */
+// Over live video the scanner keeps bright fixed colours: the light-theme accents are too dark on camera images.
 internal val ScanLime = Color(0xFFC8FF3E)
+internal val ScanRed = Color(0xFFFF6961)
+internal val ScanSky = Color(0xFF64D2FF)
 @Composable internal fun ScanFrame(modifier: Modifier = Modifier, color: Color = ScanLime, stroke: Dp = 4.dp) {
     val motion = rememberScanMotion()
-    val laser = Sky
+    val laser = ScanSky
     val t: State<Float> = if (motion) rememberInfiniteTransition(label = "scan").animateFloat(0f, 1f,
         infiniteRepeatable(tween(2000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "scanT") else remember { mutableFloatStateOf(.5f) }
     // t is read only while drawing, so the animation never recomposes the screen.
@@ -316,7 +319,7 @@ internal val ScanLime = Color(0xFFC8FF3E)
                     Text("Per leggere le etichette serve il permesso della fotocamera.", color = Color.White, textAlign = TextAlign.Center)
                     Button(onClick = { askCamera.launch(Manifest.permission.CAMERA) }) { Text("Consenti la fotocamera") }
                 }
-                val frame = when (flash) { true -> Mint; false -> Amber; null -> Color.White.copy(alpha = .85f) }
+                val frame = when (flash) { true -> ScanLime; false -> Color(0xFFFFB547); null -> Color.White.copy(alpha = .85f) }
                 Box(Modifier.align(Alignment.Center).size(220.dp).border(if (flash == null) 2.dp else 5.dp, frame, RoundedCornerShape(22.dp)))
                 Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledTonalButton(onClick = model::endShelfCheck, modifier = Modifier.height(48.dp)) { Text("Fine", fontWeight = FontWeight.Bold) }

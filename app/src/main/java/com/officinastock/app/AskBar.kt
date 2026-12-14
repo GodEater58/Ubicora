@@ -37,13 +37,14 @@ import androidx.compose.ui.unit.sp
 /** Turns a spoken or typed question ("dove sono le fascette?") into the search term ("fascette"). */
 object AskQuery {
     // Longest first: "dove sono" must win over "dove", "ho ancora" over "ho".
-    private val openers = listOf("dove sono", "dove si trovano", "dove si trova", "dov'è", "dov’è", "dove è", "dove e", "dove", "trovami", "trova",
+    private val openers = listOf("dove sono", "dove si trovano", "dove si trova", "dov'è", "dov’è", "dov'e", "dov’e", "dove è", "dove e", "dove", "trovami", "trova",
         "cerca", "mostrami", "fammi vedere", "quanti", "quante", "quanto", "quanta", "ci sono", "ho ancora", "ho",
-        "il", "lo", "la", "i", "gli", "le", "l'", "l’", "un", "una", "uno", "dei", "delle", "degli", "del", "della", "di")
+        "il", "lo", "la", "i", "gli", "le", "l'", "l’", "un'", "un’", "dell'", "dell’", "all'", "all’", "un", "una", "uno", "dei", "delle", "degli", "del", "della", "di")
     private const val PUNCTUATION = "?!.,; "
 
     fun parse(text: String): String {
-        var rest = text.lowercase().trim { it in PUNCTUATION }
+        // "le viti, per favore?": what follows a comma is politeness, not part of the name.
+        var rest = text.lowercase().substringBefore(',').trim { it in PUNCTUATION }
         while (true) {
             // The opener must end a word, so "ho" does not eat "hobby".
             val cut = openers.firstOrNull { o -> rest.startsWith(o) && (o.last() == '\'' || o.last() == '’' || rest.length == o.length || rest[o.length] == ' ') }
@@ -70,9 +71,11 @@ object AskQuery {
     val keyboard = LocalSoftwareKeyboardController.current
     var text by rememberSaveable { mutableStateOf("") }
     val items = model.ui.items
-    val term = AskQuery.parse(text)
     // Matching waits for a pause in typing (clearing is immediate), like the Articoli search.
     val typed by produceState(text, text) { if (text.isNotBlank()) kotlinx.coroutines.delay(120); value = text }
+    // The term shown and the results come from the same (debounced) text: no «nessun articolo» flash while typing.
+    val term = AskQuery.parse(typed)
+    val settled = typed == text
     val found = remember(items, typed) { AskQuery.matches(items, typed) }
     val speech = remember(context) {
         Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -89,7 +92,8 @@ object AskQuery {
         }
     }
     fun open(item: StockItem) {
-        if (item.placementId != null) model.showItemOnMap(item.id) else onItemFocus(item.id)
+        // A place deleted meanwhile counts as no place, as in the row text.
+        if (item.placementId != null && model.ui.placements.any { it.id == item.placementId }) model.showItemOnMap(item.id) else onItemFocus(item.id)
         text = ""
         keyboard?.hide()
         focus.clearFocus()
@@ -101,7 +105,7 @@ object AskQuery {
             BasicTextField(value = text, onValueChange = { text = it }, singleLine = true,
                 textStyle = TextStyle(color = TextPrimary, fontSize = 16.sp), cursorBrush = SolidColor(Mint),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { found.singleOrNull()?.let { open(it) } ?: keyboard?.hide() }),
+                keyboardActions = KeyboardActions(onSearch = { AskQuery.matches(items, text).singleOrNull()?.let { open(it) } ?: keyboard?.hide() }),
                 modifier = Modifier.weight(1f),
                 decorationBox = { inner ->
                     Box(contentAlignment = Alignment.CenterStart) {
@@ -116,7 +120,7 @@ object AskQuery {
                 Icon(Icons.Outlined.Mic, contentDescription = "Cerca parlando, per esempio: dove sono le fascette?", tint = TextPrimary)
             }
         }
-        if (text.isNotBlank() && term.isNotBlank()) {
+        if (settled && text.isNotBlank() && term.isNotBlank()) {
             if (found.isEmpty()) {
                 Text("Nessun articolo per \"$term\"", color = TextSecondary, fontSize = 14.sp,
                     modifier = Modifier.fillMaxWidth().todayGlass(RoundedCornerShape(22.dp)).padding(16.dp))

@@ -94,7 +94,8 @@ object Map3DProjection {
         // The tilted room is about half as tall as it is wide on screen: let the height count less, so it fills the view.
         val fit = minOf(canvasW.coerceAtLeast(1f) / (2f * radius), canvasH.coerceAtLeast(1f) / (1.3f * radius))
         val px = fit * 1.05f * zoom.coerceIn(ZOOM_MIN, ZOOM_MAX)
-        return Camera(cx, cy, yawDeg, pitchDeg.coerceIn(1f, 90f), px, 3f * radius + WALL_HEIGHT_M, canvasW / 2f, canvasH / 2f)
+        // The lens stays as far as for the whole room: a close lens (small focus) would balloon the shelves in front of the route.
+        return Camera(cx, cy, yawDeg, pitchDeg.coerceIn(1f, 90f), px, 3f * hypot(w, h) / 2f + WALL_HEIGHT_M, canvasW / 2f, canvasH / 2f)
     }
 
     fun project(xM: Float, yM: Float, zM: Float, roomW: Float, roomH: Float, yawDeg: Float, pitchDeg: Float,
@@ -155,8 +156,11 @@ fun Map3DView(
         if (!motion) return@LaunchedEffect
         // The infinite-animation variant lets UI tests (and the screenshot run) stop the orbit instead of waiting forever.
         val start = withInfiniteAnimationFrameNanos { it }
-        while (!touched) withInfiniteAnimationFrameNanos { now ->
-            val t = (now - start) / 1_000_000_000f
+        // One slow turn after the opening sweep, then still: an orbit forever would redraw the scene 60 times a second.
+        var t = 0f
+        while (!touched && t < 1.6f + 90f) withInfiniteAnimationFrameNanos { now ->
+            if (touched) return@withInfiniteAnimationFrameNanos   // a touch during this frame wins over the orbit
+            t = (now - start) / 1_000_000_000f
             yaw = if (t < 1.6f) -40f + 65f * (1f - (1f - t / 1.6f).let { it * it * it }) else 25f + (t - 1.6f) * 4f
         }
     }
@@ -174,6 +178,11 @@ fun Map3DView(
     val pulse: State<Float>? = if ((litIds.isNotEmpty() || walk != null) && motion) rememberInfiniteTransition(label = "beam3d").animateFloat(
         0f, 1f, infiniteRepeatable(tween(1800, easing = LinearEasing), RepeatMode.Restart), label = "beam3dPulse") else null
 
+    // What the camera frames: computed once per route, not on every frame of the orbit.
+    val focus = remember(placements, litIds, walk) {
+        val pts = (walk ?: emptyList()) + placements.filter { it.id in litIds && walk != null }.map { PointMetres(it.x, it.y) }
+        if (pts.size >= 2) floatArrayOf(pts.minOf { it.x } - 1f, pts.minOf { it.y } - 1f, pts.maxOf { it.x } + 1f, pts.maxOf { it.y } + 1f) else null
+    }
     Canvas(modifier.fillMaxSize().pointerInput(Unit) {
         detectTransformGestures { _, pan, zoomChange, _ ->
             touched = true
@@ -186,9 +195,6 @@ fun Map3DView(
         val w = size.width; val h = size.height
         if (w < 2f || h < 2f) return@Canvas
         val rw = roomWidth.coerceAtLeast(.5f); val rh = roomHeight.coerceAtLeast(.5f)
-        val focusPts = (walk ?: emptyList()) + placements.filter { it.id in litIds && walk != null }.map { PointMetres(it.x, it.y) }
-        val focus = if (focusPts.size >= 2) floatArrayOf(focusPts.minOf { it.x } - 1f, focusPts.minOf { it.y } - 1f,
-            focusPts.maxOf { it.x } + 1f, focusPts.maxOf { it.y } + 1f) else null
         val cam = Map3DProjection.camera(rw, rh, yaw, pitch, zoom, w, h, focus)
         val dimming = litIds.isNotEmpty()
 
@@ -225,7 +231,7 @@ fun Map3DView(
             if (p.id in litIds) {
                 val f = cam.project(p.x, p.y, 0f)
                 val r = (maxOf(p.width, p.depth) * 1.6f + 1.2f) * cam.pxPerMetre
-                if (r > 1f) drawCircle(Brush.radialGradient(listOf(Lime3d.copy(alpha = .38f), Color.Transparent), center = Offset(f.x, f.y), radius = r),
+                if (r > 1f) drawCircle(Brush.radialGradient(listOf(Lime3d.copy(alpha = .38f), Lime3d.copy(alpha = 0f)), center = Offset(f.x, f.y), radius = r),
                     radius = r, center = Offset(f.x, f.y))
             }
         }
@@ -279,7 +285,8 @@ fun Map3DView(
             val bottom = corners.map { cam.project(it.x, it.y, 0f) }
             val centreTop = cam.project(p.x, p.y, height)
             val t = Math.toRadians(p.rotation.toDouble()); val rc = cos(t).toFloat(); val rs = sin(t).toFloat()
-            layers.add(Layer3d(cam.project(p.x, p.y, height / 2f).depth) {
+            // Ordered by the nearest bottom corner, not the centre: a long shelf no longer jumps over a small box in front of it.
+            layers.add(Layer3d(bottom.maxOf { it.depth }) {
                 for (i in 0..3) {
                     val j = (i + 1) % 4
                     val (lx, ly) = LOCAL_NORMALS[i]
@@ -313,7 +320,7 @@ fun Map3DView(
             if (beamW <= 0f || beamH <= 1f) continue
             for ((wf, af) in listOf(2.6f to .12f, 1.4f to .26f, .7f to .5f, .18f to 1f)) {
                 val bw = beamW * wf
-                drawRect(Brush.verticalGradient(listOf(Color.Transparent, Lime3d.copy(alpha = alpha * af * .35f), Lime3d.copy(alpha = alpha * af)),
+                drawRect(Brush.verticalGradient(listOf(Lime3d.copy(alpha = 0f), Lime3d.copy(alpha = alpha * af * .35f), Lime3d.copy(alpha = alpha * af)),
                     startY = tip.y, endY = foot.y), topLeft = Offset(foot.x - bw / 2f, tip.y), size = androidx.compose.ui.geometry.Size(bw, beamH))
             }
         }
