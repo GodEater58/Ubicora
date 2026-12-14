@@ -304,8 +304,8 @@ private fun EditItemDetailsDialog(
         }
     }) {
             // Nucleo card: photo hero, chips, stock, place, movement, then the article tools in one grouped list.
-            if(item.photoFile!=null) Box(Modifier.fillMaxWidth().aspectRatio(PhotoFiles.CARD_ASPECT).clip(RoundedCornerShape(28.dp)))   // the frame card photos are shot in: no crop {
-                ArticleThumbnail(item.photoFile,Modifier.fillMaxSize(),edge=900)
+            if(item.photoFile!=null) Box(Modifier.fillMaxWidth().aspectRatio(PhotoFiles.CARD_ASPECT).clip(RoundedCornerShape(28.dp))) {   // the frame card photos are shot in: no crop
+                ArticleThumbnail(item.photoFile!!,Modifier.fillMaxSize(),edge=900)
             }
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 ItemChip(item.sku,TextSecondary,Hairline.copy(alpha=.08f),Modifier.weight(1f,fill=false))
