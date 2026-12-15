@@ -952,7 +952,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                         IconButton(onClick={zoom=1f;panX=0f;panY=0f},modifier=Modifier.size(48.dp)) {Icon(Icons.Outlined.CenterFocusStrong,"Inquadra tutta la pianta")}
                     }
                 }
-                if(!editing && !guiding && found==null && !searching && state.locationPickItemIds==null && unplaced.isNotEmpty())
+                if(!editing && !guiding && found==null && !searching && state.locationPickItemIds==null && unplaced.isNotEmpty() && !(view3d && picked3dPlace!=null))
                     Surface(onClick={showUnplaced=true},modifier=Modifier.align(Alignment.BottomStart).padding(12.dp).heightIn(min=48.dp),
                         shape=RoundedCornerShape(24.dp),color=PanelBg.copy(alpha=.97f),border=BorderStroke(1.dp,Amber.copy(alpha=.45f))) {
                         Row(Modifier.padding(horizontal=16.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
