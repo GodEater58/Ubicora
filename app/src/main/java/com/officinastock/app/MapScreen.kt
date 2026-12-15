@@ -230,6 +230,11 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
     val can3d=!editing && !guidingNow && state.locationPickItemIds==null
     val view3d=show3d && can3d
     LaunchedEffect(can3d) { if(!can3d) show3d=false }
+    // 4.30: the structure touched in 3D (for reading only); forgotten when the 3D closes.
+    var picked3d by remember(warehouse.id){mutableStateOf<Long?>(null)}
+    LaunchedEffect(view3d) { if(!view3d) picked3d=null }
+    val picked3dPlace=picked3d?.let{id->state.placements.firstOrNull{it.id==id && it.holdsStock}}
+    androidx.activity.compose.BackHandler(enabled=picked3dPlace!=null) { picked3d=null }
     androidx.activity.compose.BackHandler(enabled=view3d) { show3d=false }
 
     LaunchedEffect(warehouse.id,zoom,panX,panY) { model.saveMapCamera(warehouse.id,zoom,panX,panY) }
@@ -474,7 +479,9 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                     panX=adjusted.x;panY=adjusted.y
                 }
                 // One gesture owner. Unlike overlapping tap/drag handlers, this cannot steal its own wall strokes.
-                if(view3d) Map3DView(state.placements,walls,roomWidth,roomHeight,lit,walk?.path,motion,Modifier.clipToBounds())
+                if(view3d) Map3DView(state.placements,walls,roomWidth,roomHeight,lit,walk,motion,Modifier.clipToBounds(),
+                    found=found,selectedId=picked3dPlace?.id,
+                    onTap={id-> if(id!=null && id==picked3dPlace?.id) model.openShelf(id) else picked3d=id })
                 else Canvas(Modifier.fillMaxSize().clipToBounds().pointerInput(mode,warehouse.id,roomWidth,roomHeight,turned) {
                     // 4.15: double tap on the empty floor.
                     var lastTapAt=0L
@@ -919,6 +926,8 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                     }
                 }
                 if(view3d) AssistChip(onClick={show3d=false},label={Text("Torna a 2D")},modifier=Modifier.align(Alignment.TopCenter).padding(top=10.dp).heightIn(min=48.dp))
+                if(view3d && picked3dPlace!=null) Shelf3DPanel(picked3dPlace,state.items,onFront={model.openShelf(picked3dPlace.id)},onClose={picked3d=null},
+                    modifier=Modifier.align(Alignment.BottomCenter).padding(start=10.dp,end=68.dp,bottom=10.dp))
                 if(editing && colliding.isNotEmpty()) Surface(Modifier.align(Alignment.TopStart).padding(12.dp),shape=RoundedCornerShape(11.dp),color=Danger.copy(alpha=.2f)) {
                     Text("${colliding.size} sovrapposte",Modifier.padding(horizontal=9.dp,vertical=9.dp),fontSize=11.sp,color=Danger)
                 }

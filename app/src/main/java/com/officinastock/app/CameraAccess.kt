@@ -11,7 +11,6 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -27,14 +26,17 @@ internal class CameraAccess(val granted: Boolean, val blocked: Boolean, val requ
     val context = LocalContext.current
     fun has() = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
     var granted by remember { mutableStateOf(has()) }
-    var blocked by rememberSaveable { mutableStateOf(false) }
+    // 4.30: kept on disk, not only for this screen: after the app is reopened the first tap already opens the settings.
+    val prefs = remember { context.getSharedPreferences("camera_access", Context.MODE_PRIVATE) }
+    var blocked by remember { mutableStateOf(prefs.getBoolean("blocked", false)) }
+    fun setBlocked(value: Boolean) { blocked = value; prefs.edit().putBoolean("blocked", value).apply() }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         granted = ok
-        blocked = !ok && cameraRefusedForGood(context)
+        setBlocked(!ok && cameraRefusedForGood(context))
         onResult(ok)
     }
     LifecycleResumeEffect(Unit) {
-        granted = has(); if (granted) blocked = false
+        granted = has(); if (granted && blocked) setBlocked(false)
         onPauseOrDispose { }
     }
     if (askAtStart) LaunchedEffect(Unit) { if (!granted) launcher.launch(Manifest.permission.CAMERA) }

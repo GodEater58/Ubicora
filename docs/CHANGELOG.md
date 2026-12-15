@@ -4,6 +4,7 @@ Dalla più recente. Ogni voce rimanda alle note complete.
 
 | Versione | Novità principali |
 |---|---|
+| [4.30.0](CHANGELOG_4_30_0.md) | vista 3D interattiva: tocco sugli scaffali, contenuto in consultazione, ripiano esatto acceso; 7 correzioni. |
 | [4.29.2](CHANGELOG_4_29_2.md) | tag NFC dalla scheda; fotocamera dopo «Non chiedere più»; percorso in background; nomi 3D senza sovrapposizioni. |
 | [4.29.1](CHANGELOG_4_29_1.md) | foto della scheda una sola volta; percorso 3D inquadrato e luminoso. |
 | [4.29.0](CHANGELOG_4_29_0.md) | mappa 3D, nuova scheda articolo, pagine senza barra grigia, «Strati» diventa «Vista». |
