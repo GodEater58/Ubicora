@@ -36,6 +36,8 @@ class BackupArchive(private val context: Context, private val stockDb: StockDb) 
         private val tables = withActors + listOf("team_edits")
         private val imageName = Regex("item_[a-f0-9-]{36}\\.jpg")
         private const val MAX_TOTAL = 4L * 1024 * 1024 * 1024
+        /** 4.31: team settings that are secrets: they travel only sealed by this phone's Keystore, never readable. */
+        private val secretSettings = setOf("password", "invite_code")
     private const val MAX_ENTRY = 32L * 1024 * 1024
     }
     /** 4.24.1: a restore or export killed half way leaves readable copies in the cache: removed at start. */
@@ -88,6 +90,8 @@ class BackupArchive(private val context: Context, private val stockDb: StockDb) 
                                 val json=JSONObject()
                                 for(col in 0 until cursor.columnCount) {
                                     val field=cursor.getColumnName(col)
+                                    // 4.31: no PIN verifiers: a 4-8 digit PIN would be found offline by whoever opens the backup.
+                                    if(table=="profiles" && (field=="salt" || field=="verifier")) continue
                                     when(cursor.getType(col)) {
                                         Cursor.FIELD_TYPE_NULL -> json.put(field,JSONObject.NULL)
                                         Cursor.FIELD_TYPE_INTEGER -> json.put(field,cursor.getLong(col))
@@ -101,6 +105,9 @@ class BackupArchive(private val context: Context, private val stockDb: StockDb) 
                                         files.add(name)
                                     }
                                 }
+                                // 4.31: without the Keystore DeviceSecrets keeps a secret readable; such a value stays out of the backup.
+                                if(table=="team_sync_settings" && json.optString("key") in secretSettings &&
+                                    !DeviceSecrets.isSealed(json.optString("value"))) continue
                                 entryBytes+=addRow(zip,json,MAX_TOTAL-total-entryBytes)
                             }
                         }
@@ -180,6 +187,25 @@ class BackupArchive(private val context: Context, private val stockDb: StockDb) 
                 action(row)
             }
         }
+    }
+    /** 4.31: the profile came from a backup (which has no PINs) and waits for its new PIN. */
+    fun pinPending(profileId:Long):Boolean =
+        db().rawQuery("SELECT 1 FROM profiles WHERE id=? AND verifier=''",arrayOf(profileId.toString())).use { it.moveToFirst() }
+    /**
+     * 4.31: the first PIN typed for a restored profile becomes its PIN. False when the profile already has one
+     * (then the normal PIN check applies). Same derivation as StockDb.proof.
+     * shortcut: duplicates the private StockDb.proof, move it to a shared helper when StockDb is next touched.
+     */
+    fun setRestoredPin(profileId:Long,pin:String):Boolean {
+        require(pin.matches(Regex("[0-9]{4,8}"))) { "Il PIN deve contenere da 4 a 8 cifre" }
+        val salt=ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val spec=javax.crypto.spec.PBEKeySpec(pin.toCharArray(),salt,150_000,256)
+        val verifier=try {
+            java.util.Base64.getEncoder().encodeToString(javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded)
+        } finally { spec.clearPassword() }
+        return stockDb.writableDatabase.update("profiles",ContentValues().apply {
+            put("salt",java.util.Base64.getEncoder().encodeToString(salt)); put("verifier",verifier)
+        },"id=? AND verifier=''",arrayOf(profileId.toString()))==1
     }
     /** L'archivio viene validato fuori transazione. La sostituzione SQLite è atomica. */
     fun restore(uri:Uri,password:String) {
@@ -272,6 +298,12 @@ class BackupArchive(private val context: Context, private val stockDb: StockDb) 
                 // 4.24.1: one row at a time, so the size of a table no longer depends on the phone's memory.
                 for(table in tables) if(names.contains("db/$table.ndjson")) forEachRow(File(parts,"$table.ndjson"),columns.getValue(table)) { values ->
                     if(table=="items") renamePhoto(values)
+                    // 4.31: a backup without PIN verifiers: the profile waits for a new PIN ([setRestoredPin]).
+                    // A random salt and an empty verifier match no PIN. Older backups keep their verifiers.
+                    if(table=="profiles" && values.getAsString("verifier").isNullOrEmpty()) {
+                        values.put("salt",java.util.Base64.getEncoder().encodeToString(ByteArray(16).also { SecureRandom().nextBytes(it) }))
+                        values.put("verifier","")
+                    }
                     db.insertOrThrow(table,null,values)
                 }
                 db.rawQuery("PRAGMA foreign_key_check",null).use{ c ->

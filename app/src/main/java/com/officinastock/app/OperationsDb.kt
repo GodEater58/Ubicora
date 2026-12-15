@@ -296,7 +296,8 @@ class OperationsDb(private val stock:StockDb) {
             id
         }
     }
-    fun progressTransfer(id:Long,actor:String,action:String) = transaction {db->
+    /** [createMissing] false on a satellite: as [StockDb.transferToSite], the article must already exist at the destination. */
+    fun progressTransfer(id:Long,actor:String,action:String,createMissing:Boolean=true) = transaction {db->
         val fields=db.rawQuery("SELECT from_id,to_id,item_id,quantity,status FROM ops_transfers WHERE id=?",
             arrayOf(id.toString())).use{c->
             require(c.moveToFirst()){"Trasferimento non trovato"}
@@ -323,13 +324,15 @@ class OperationsDb(private val stock:StockDb) {
                         c.getLong(0)
                     }
                 }
+                // 4.31: a satellite creating it offline would collide with the central's copy (same rule as transferToSite).
+                if(existing==null) require(createMissing){"In destinazione questo articolo non c'è ancora: crealo prima dal telefono centrale"}
                 val destination=existing ?: db.insertOrThrow("items",null,ContentValues().apply {
                     put("warehouse_id",to);put("sku",original.sku);put("name",original.name)
                     put("category",original.category);put("quantity",0.0);put("minimum",original.minimum)
                     put("unit",original.unit);put("note",original.note);put("supplier",original.supplier)
                     if(original.unitCost!=null)put("unit_cost",original.unitCost)
                     if(original.leadDays!=null)put("lead_days",original.leadDays)
-                })
+                }).also { stock.bumpSequence(db,original.sku) }   // 4.31: like every other article creation
                 changeStock(db,destination,qty,"Ricezione trasferimento #$id")
                 "RECEIVED"
             }

@@ -306,3 +306,20 @@ test('Team update with two sites adds both, each with its own stock',()=>{
  assert.deepEqual(r.state.items.filter(i=>i.warehouseId===second.id).map(i=>[i.name,i.quantity]),[['Dado M10',6]]);
  assert.equal(r.state.warehouses.find(w=>w.id===r.warehouseId).name,'Officina · squadra');
 });
+
+// 4.31: SKUs are case-sensitive like Android; number() accepts plain decimals only; inflate is capped.
+test('4.31 SKU maiuscole/minuscole distinti, come su Android',()=>{
+ const s=demo(),a=s.items[0],b=structuredClone(a);a.sku='abc-1';b.id=crypto.randomUUID();b.sku='ABC-1';s.items.push(b);
+ assert.doesNotThrow(()=>validate(s));
+ b.sku=' abc-1 ';assert.throws(()=>validate(s),/Codice articolo già presente/);
+});
+test('4.31 number accetta solo decimali semplici',()=>{
+ for(const v of ['0x10','1e3','Infinity','1_0','0b1','--1'])assert.throws(()=>apply(empty(),{type:'warehouse',name:'W',width:v}),/numero valido/,v);
+ assert.equal(apply(empty(),{type:'warehouse',name:'W',width:' 12,5 '}).warehouses[0].width,12.5);
+ assert.equal(apply(empty(),{type:'warehouse',name:'W',width:1e-7+2}).warehouses[0].width,2.0000001);
+});
+test('4.31 teamDecrypt interrompe la decompressione oltre il limite',async()=>{
+ const file=await teamEncrypt({a:'x'.repeat(5000)},'squadra-2026');
+ await assert.rejects(()=>teamDecrypt(file,'squadra-2026',1000),/troppo grande dopo la decompressione/);
+ assert.equal((await teamDecrypt(file,'squadra-2026')).a.length,5000);
+});

@@ -8,10 +8,8 @@ from __future__ import annotations
 import json
 import os
 import re
-import threading
 import time
 import uuid
-from collections import OrderedDict
 from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any, Literal
@@ -99,39 +97,32 @@ class Principal(BaseModel):
     subject: str
 
 
+# 4.31: a key removed from the JWKS must stop working when the cached set expires (cache_keys=True
+# wrapped get_signing_key in an lru_cache that never expired), and random key ids must not make the
+# identity provider fetch per request. Forced refetches (unknown kid) are rate-limited globally;
+# a real rotation is picked up by the first unknown kid after the interval, with no negative cache.
+JWKS_REFRESH_MIN_S = 30
+
+
+class RateLimitedJWKClient(PyJWKClient):
+    _last_forced = -1e9
+
+    def get_signing_keys(self, refresh: bool = False):
+        if refresh:
+            now = time.monotonic()
+            if now - self._last_forced < JWKS_REFRESH_MIN_S:
+                refresh = False
+            else:
+                self._last_forced = now
+        return super().get_signing_keys(refresh)
+
+
 @lru_cache(maxsize=1)
 def jwks_client() -> PyJWKClient:
     url = os.environ.get("UBICORA_OIDC_JWKS_URL", "")
     if not url.startswith("https://") or "@" in url:
         raise RuntimeError("Set UBICORA_OIDC_JWKS_URL to a trusted HTTPS JWKS endpoint")
-    return PyJWKClient(url, cache_keys=True, lifespan=3600)
-
-
-# A token whose key id is not in the JWKS makes PyJWKClient download the set again. Without this
-# memory every forged token became one request to the identity provider (and a 503 instead of 401).
-UNKNOWN_KID_TTL_S = 300
-_UNKNOWN_KIDS_MAX = 1024
-_unknown_kids: "OrderedDict[str, float]" = OrderedDict()
-_unknown_kids_lock = threading.Lock()
-
-
-def _kid_known_bad(kid: str) -> bool:
-    with _unknown_kids_lock:
-        seen = _unknown_kids.get(kid)
-        if seen is None:
-            return False
-        if time.monotonic() - seen > UNKNOWN_KID_TTL_S:
-            del _unknown_kids[kid]
-            return False
-        return True
-
-
-def _remember_bad_kid(kid: str) -> None:
-    with _unknown_kids_lock:
-        _unknown_kids[kid] = time.monotonic()
-        _unknown_kids.move_to_end(kid)
-        while len(_unknown_kids) > _UNKNOWN_KIDS_MAX:
-            _unknown_kids.popitem(last=False)
+    return RateLimitedJWKClient(url, cache_keys=False, lifespan=3600)
 
 
 def config(name: str) -> str:
@@ -147,13 +138,9 @@ def authorize(authorization: str | None = Header(default=None)) -> Principal:
     token = authorization[7:]
     if len(token) > 16384:
         raise HTTPException(401, "Invalid bearer token")
-    kid = ""
     try:
         issuer = config("UBICORA_OIDC_ISSUER")
         audience = config("UBICORA_OIDC_AUDIENCE")
-        kid = str(jwt.get_unverified_header(token).get("kid") or "")[:256]
-        if _kid_known_bad(kid):
-            raise InvalidTokenError("Unknown signing key")
         key = jwks_client().get_signing_key_from_jwt(token)
         claims = jwt.decode(
             token, key.key, algorithms=["RS256"], issuer=issuer, audience=audience,
@@ -173,7 +160,6 @@ def authorize(authorization: str | None = Header(default=None)) -> Principal:
             # Empty or malformed JWKS: the identity provider is at fault, not the token.
             raise HTTPException(503, "Authentication service temporarily unavailable")
         # The JWKS was fetched and no key matches: the token is invalid, not the server.
-        _remember_bad_kid(kid)
         raise HTTPException(401, "Invalid or expired bearer token")
     except RuntimeError:
         # Misconfigured servers must fail closed.
@@ -338,9 +324,14 @@ def store_batch(cur, batch: EventBatch, subject: str) -> None:
     cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (str(batch.tenant_uuid),))
     cur.execute("SELECT set_config('app.user_subject', %s, true)", (subject,))
     for event in batch.events:
-        if event.resource not in ROLE_RIGHTS.get(role, set()):
-            raise HTTPException(403, "Role is not authorized for resource")
-        apply_event(cur, batch.tenant_uuid, event, subject)
+        # 4.31: the batch is all-or-nothing; tell the client which event made it fail so it can skip that one.
+        try:
+            if event.resource not in ROLE_RIGHTS.get(role, set()):
+                raise HTTPException(403, "Role is not authorized for resource")
+            apply_event(cur, batch.tenant_uuid, event, subject)
+        except HTTPException as error:
+            raise HTTPException(error.status_code, error.detail,
+                                headers={"X-Failed-Event-Id": str(event.event_id)})
 
 
 def _store_batch_tx(batch: EventBatch, subject: str) -> None:

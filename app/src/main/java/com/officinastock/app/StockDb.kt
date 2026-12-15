@@ -355,6 +355,11 @@ class StockDb(context: Context, name: String = "officina_stock_native4.db"): SQL
         try {
             db.rawQuery("SELECT photo_file FROM items WHERE warehouse_id=? AND photo_file IS NOT NULL",arrayOf(warehouseId.toString()))
                 .use { c -> while(c.moveToNext()) photos.add(c.getString(0)) }
+            // 4.31: the cascade would drop a transfer already shipped: its pieces would vanish from both sites.
+            require(db.rawQuery("SELECT 1 FROM ops_transfers WHERE status='IN_TRANSIT' AND (from_id=? OR to_id=?) LIMIT 1",
+                arrayOf(warehouseId.toString(),warehouseId.toString())).use { !it.moveToFirst() }) {
+                "Ci sono trasferimenti in viaggio da o verso questo magazzino: ricevili o annullali prima di eliminarlo"
+            }
             val removed=db.delete("warehouses","id=? AND profile_id=?",arrayOf(warehouseId.toString(),profileId.toString()))
             require(removed==1) { "Magazzino inesistente" }
             db.setTransactionSuccessful()
@@ -495,44 +500,57 @@ class StockDb(context: Context, name: String = "officina_stock_native4.db"): SQL
         ArticleCodes.prefix(category)
         require(StockRules.validQuantity(minimum)) { "Soglia minima non valida" }
         validatePurchase(cost,leadDays)
-        val original=requireNotNull(item(itemId)) { "Articolo inesistente" }
-        require(original.warehouseId==warehouseId) { "Articolo appartenente a un altro magazzino" }
-        // An open operation recorded its numeric quantity in the previous unit.
-        // Changing pz -> kg in place would silently corrupt receipts, stock counts and parts usage.
-        if(!original.unit.trim().equals(unit.trim(),ignoreCase=true)) {
-            require(readableDatabase.rawQuery(
-                """SELECT 1 FROM stock_lots WHERE item_id=? LIMIT 1""",
-                arrayOf(itemId.toString())).use{!it.moveToFirst()} &&
-                readableDatabase.rawQuery(
-                    """SELECT 1 FROM stock_serials WHERE item_id=? LIMIT 1""",
-                    arrayOf(itemId.toString())).use{!it.moveToFirst()}) {
-                "L'articolo ha una tracciabilità storica: crea un nuovo codice per cambiare unità."
+        val db=writableDatabase
+        // 4.31: checks and update in one transaction: a movement or a new order in between cannot slip past them.
+        db.beginTransaction()
+        try {
+            val original=requireNotNull(db.rawQuery(
+                "SELECT id,warehouse_id,sku,name,category,quantity,minimum,unit,placement_id,note,photo_file,unit_cost,supplier,lead_days,shelf_level,shelf_slot FROM items WHERE id=?",
+                arrayOf(itemId.toString())).use { if(it.moveToFirst()) it.toItem() else null }) { "Articolo inesistente" }
+            require(original.warehouseId==warehouseId) { "Articolo appartenente a un altro magazzino" }
+            // An open operation recorded its numeric quantity in the previous unit.
+            // Changing pz -> kg in place would silently corrupt receipts, stock counts and parts usage.
+            if(!original.unit.trim().equals(unit.trim(),ignoreCase=true)) {
+                require(db.rawQuery(
+                    """SELECT 1 FROM stock_lots WHERE item_id=? LIMIT 1""",
+                    arrayOf(itemId.toString())).use{!it.moveToFirst()} &&
+                    db.rawQuery(
+                        """SELECT 1 FROM stock_serials WHERE item_id=? LIMIT 1""",
+                        arrayOf(itemId.toString())).use{!it.moveToFirst()}) {
+                    "L'articolo ha una tracciabilità storica: crea un nuovo codice per cambiare unità."
+                }
+                require(original.quantity==0.0) {
+                    "Prima esaurisci o trasferisci la giacenza: cambiare l'unità a una quantità già presente la falserebbe."
+                }
+                require(!hasOpenWork(db,itemId)) {
+                    "Impossibile cambiare l'unità di misura: completa o annulla prima acquisti, conteggi, trasferimenti, manutenzioni e prestiti aperti."
+                }
             }
-            require(original.quantity==0.0) {
-                "Prima esaurisci o trasferisci la giacenza: cambiare l'unità a una quantità già presente la falserebbe."
+            // 4.21: the code can change too (the QR label must then be printed again); never onto another article's code.
+            val newSku=sku?.trim()?.takeIf { it!=original.sku }
+            if(newSku!=null) {
+                require(newSku.length in 1..40 && newSku.none { it.isISOControl() }) { "Codice articolo: da 1 a 40 caratteri" }
+                require(db.rawQuery("SELECT 1 FROM items WHERE warehouse_id=? AND sku=? AND id<>?",
+                    arrayOf(warehouseId.toString(),newSku,itemId.toString())).use { !it.moveToFirst() }) { "Il codice $newSku è già di un altro articolo" }
             }
-            require(!hasOpenWork(readableDatabase,itemId)) {
-                "Impossibile cambiare l'unità di misura: completa o annulla prima acquisti, conteggi, trasferimenti, manutenzioni e prestiti aperti."
+            val values=ContentValues().apply {
+                newSku?.let { put("sku",it) }
+                put("name",name.trim());put("category",category);put("minimum",minimum)
+                put("unit",unit.trim());put("note",note.trim())
+                if(cost==null)putNull("unit_cost") else put("unit_cost",cost)
+                put("supplier",supplier.trim())
+                if(leadDays==null)putNull("lead_days") else put("lead_days",leadDays)
             }
-        }
-        // 4.21: the code can change too (the QR label must then be printed again); never onto another article's code.
-        val newSku=sku?.trim()?.takeIf { it!=original.sku }
-        if(newSku!=null) {
-            require(newSku.length in 1..40 && newSku.none { it.isISOControl() }) { "Codice articolo: da 1 a 40 caratteri" }
-            require(readableDatabase.rawQuery("SELECT 1 FROM items WHERE warehouse_id=? AND sku=? AND id<>?",
-                arrayOf(warehouseId.toString(),newSku,itemId.toString())).use { !it.moveToFirst() }) { "Il codice $newSku è già di un altro articolo" }
-        }
-        val values=ContentValues().apply {
-            newSku?.let { put("sku",it) }
-            put("name",name.trim());put("category",category);put("minimum",minimum)
-            put("unit",unit.trim());put("note",note.trim())
-            if(cost==null)putNull("unit_cost") else put("unit_cost",cost)
-            put("supplier",supplier.trim())
-            if(leadDays==null)putNull("lead_days") else put("lead_days",leadDays)
-        }
-        require(writableDatabase.update("items",values,"id=? AND warehouse_id=?",
-            arrayOf(itemId.toString(),warehouseId.toString()))==1) { "Articolo non aggiornato" }
-        newSku?.let { bumpSequence(writableDatabase,it) }
+            val changed=try { db.update("items",values,"id=? AND warehouse_id=?",arrayOf(itemId.toString(),warehouseId.toString())) }
+                catch(e: RuntimeException) {
+                    // 4.31: a code taken by another phone's article (unique index) reads as a message, not a raw SQLite error.
+                    if(newSku==null || !isConstraintViolation(e) || e.message?.contains("reparto")==true) throw e
+                    throw IllegalArgumentException("Il codice $newSku è già di un altro articolo",e)
+                }
+            require(changed==1) { "Articolo non aggiornato" }
+            newSku?.let { bumpSequence(db,it) }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
     }
     /**
      * 4.22: movements older than [before]. They are only history: the quantity lives on the article and
@@ -568,18 +586,21 @@ class StockDb(context: Context, name: String = "officina_stock_native4.db"): SQL
         val d=86_400_000L
         val since90=now-90*d;val since30=now-30*d;val since7=now-7*d
         return readableDatabase.rawQuery(
+            // 4.31: undo writes "Annullato: …" with the opposite sign and no link to the original: the undo of a
+            // withdrawal (delta>0) nets it off, the undo of a load (delta<0) is not consumption.
             """SELECT m.item_id,
-             SUM(CASE WHEN m.created_at>=? THEN -m.delta ELSE 0 END),
-             SUM(CASE WHEN m.created_at>=? THEN -m.delta ELSE 0 END),
-             SUM(-m.delta)
+             MAX(0,SUM(CASE WHEN m.created_at>=? THEN -m.delta ELSE 0 END)),
+             MAX(0,SUM(CASE WHEN m.created_at>=? THEN -m.delta ELSE 0 END)),
+             MAX(0,SUM(-m.delta))
              FROM movements m JOIN items i ON i.id=m.item_id
-             WHERE i.warehouse_id=? AND m.created_at>=? AND m.delta<0
+             WHERE i.warehouse_id=? AND m.created_at>=?
+             AND (CASE WHEN m.note LIKE 'Annullato:%' OR m.note LIKE '_ · Annullato:%' THEN m.delta>0 ELSE m.delta<0 END)
              AND m.note NOT LIKE 'Assegnato a %' AND m.note NOT LIKE '_ · Assegnato a %'
              AND m.note NOT LIKE 'Trasferito a %' AND m.note NOT LIKE '_ · Trasferito a %'
              AND m.note NOT LIKE 'Spedizione trasferimento %' AND m.note NOT LIKE '_ · Spedizione trasferimento %'
              AND m.note NOT LIKE 'Inventario ciclico %' AND m.note NOT LIKE '_ · Inventario ciclico %'
              AND m.note NOT LIKE 'Rettifica inventario:%' AND m.note NOT LIKE '_ · Rettifica inventario:%'
-             GROUP BY m.item_id""",
+             GROUP BY m.item_id HAVING SUM(-m.delta)>0""",
             arrayOf(since7.toString(),since30.toString(),warehouseId.toString(),since90.toString())
         ).use{c -> buildList {while(c.moveToNext()) add(ItemUsage(c.getLong(0),c.getDouble(1),c.getDouble(2),c.getDouble(3)))}}
     }
@@ -635,15 +656,21 @@ class StockDb(context: Context, name: String = "officina_stock_native4.db"): SQL
             require(fromId!=toWarehouseId) { "L'articolo è già in questa sede" }
             require(from.first==to.first) { "Si trasferisce solo tra sedi della stessa azienda" }
             require(quantity<=available) { "Più di quanto c'è a scaffale" }
-            val target=sql.rawQuery("SELECT id FROM items WHERE warehouse_id=? AND sku=?",arrayOf(toWarehouseId.toString(),values.getAsString("sku"))).use { c ->
-                if(c.moveToFirst()) c.getLong(0) else null }
+            val target=sql.rawQuery("SELECT id,unit FROM items WHERE warehouse_id=? AND sku=?",arrayOf(toWarehouseId.toString(),values.getAsString("sku"))).use { c ->
+                if(!c.moveToFirst()) null else {
+                    // 4.31: same code, other unit (pz vs kg): adding the numbers would falsify the stock there.
+                    require(c.getString(1).trim().equals(values.getAsString("unit").trim(),ignoreCase=true)) {
+                        "In ${to.second} il codice ${values.getAsString("sku")} è in ${c.getString(1)}, qui in ${values.getAsString("unit")}: allinea prima l'unità di misura"
+                    }
+                    c.getLong(0)
+                } }
                 ?: sql.rawQuery("SELECT id FROM items WHERE warehouse_id=? AND name=? COLLATE NOCASE AND category=? AND unit=? COLLATE NOCASE",
                     arrayOf(toWarehouseId.toString(),values.getAsString("name"),values.getAsString("category"),values.getAsString("unit"))).use { c ->
                     if(c.count==1 && c.moveToFirst()) c.getLong(0) else null }
                 ?: run {
                     require(createMissing) { "In ${to.second} questo articolo non c'è ancora: crealo prima dal telefono centrale" }
                     values.put("warehouse_id",toWarehouseId);values.put("quantity",0.0);values.put("minimum",0.0)
-                    sql.insertOrThrow("items",null,values)
+                    sql.insertOrThrow("items",null,values).also { bumpSequence(sql,values.getAsString("sku")) }
                 }
             adjust(sql,itemId,-quantity,"Trasferito a ${to.second}")
             adjust(sql,target,quantity,"Trasferito da ${from.second}")
@@ -1127,6 +1154,21 @@ class StockDb(context: Context, name: String = "officina_stock_native4.db"): SQL
         val photos=mutableListOf<String>()
         db.beginTransaction()
         try {
+            // 4.31: deleteItem's rule, minus the demo's own loans: the cascade would wipe real work done on demo articles.
+            // All or nothing: keeping some would leave them untagged, and «Rigenera» would then duplicate them.
+            val busy=db.rawQuery("""SELECT i.name FROM demo_assets d JOIN items i ON i.id=d.entity_id AND i.warehouse_id=d.warehouse_id
+                WHERE d.warehouse_id=? AND d.entity_type='items' AND (
+                EXISTS(SELECT 1 FROM ops_orders WHERE item_id=i.id AND status IN ('DRAFT','APPROVED','ORDERED'))
+                OR EXISTS(SELECT 1 FROM ops_counts WHERE item_id=i.id AND status='PENDING')
+                OR EXISTS(SELECT 1 FROM ops_transfers WHERE item_id=i.id AND status IN ('REQUESTED','IN_TRANSIT'))
+                OR EXISTS(SELECT 1 FROM ops_maintenance WHERE item_id=i.id AND status='OPEN')
+                OR EXISTS(SELECT 1 FROM stock_reservations WHERE item_id=i.id AND status='ACTIVE')
+                OR EXISTS(SELECT 1 FROM stock_lots WHERE item_id=i.id AND quantity>0)
+                OR EXISTS(SELECT 1 FROM team_loans WHERE item_uid=i.uid)) ORDER BY i.name LIMIT 3""",
+                arrayOf(warehouseId.toString())).use { c -> buildList { while(c.moveToNext()) add(c.getString(0)) } }
+            require(busy.isEmpty()) {
+                "Dati demo non rimossi: alcuni articoli demo hanno lavori aperti (${busy.joinToString(", ")}). Completa o annulla ordini, conteggi, trasferimenti, manutenzioni, prenotazioni e lotti."
+            }
             for((entity,table) in listOf("items" to "items","walls" to "walls","placements" to "placements")) {
                 val ids=mutableListOf<Long>()
                 db.rawQuery("SELECT entity_id FROM demo_assets WHERE warehouse_id=? AND entity_type=?",

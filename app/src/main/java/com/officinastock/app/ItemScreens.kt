@@ -288,18 +288,19 @@ private fun EditItemDetailsDialog(
     val canConfirm=quantity.replace(',','.').toDoubleOrNull()?.let{it.isFinite() && (if(action=="rettifica") it>=0.0 && it!=item.quantity else it>0.0)}==true&&(action!="prestito"||borrower.isNotBlank())&&(action!="rettifica"||note.trim().length in 3..250)
     FullScreenPage(item.name,onClose=onDismiss,action={
         Button(onClick={
+            if(model.ui.busy) return@Button   // 4.31: a refused action must not close the dialog and lose the quantity
             val q=quantity.replace(',','.').toDouble()
             if(action=="prestito") model.lend(item.id,borrower,q)
             else if(action=="rettifica") model.reconcileQuantity(item.id,q,note)
             else model.movement(item.id,if(action=="carico")q else -q,note)
             onDismiss()
-        },enabled=canConfirm,shape=RoundedCornerShape(29.dp),
+        },enabled=canConfirm && !model.ui.busy,shape=RoundedCornerShape(29.dp),
             colors=ButtonDefaults.buttonColors(containerColor=Mint,contentColor=OnMint,
                 disabledContainerColor=Hairline.copy(alpha=.12f),disabledContentColor=TextSecondary),
             modifier=Modifier.fillMaxWidth().height(58.dp)){
             // 4.24 «Vetrina»: the button says what it does, with the quantity.
             val q="${quantity.ifBlank{"0"}} ${item.unit}"
-            Text(when(action){ "carico"->"Carica $q"; "prestito"->"Presta $q"; "rettifica"->"Conferma la giacenza"; else->"Preleva $q" },
+            Text(if(model.ui.busy) "Attendi…" else when(action){ "carico"->"Carica $q"; "prestito"->"Presta $q"; "rettifica"->"Conferma la giacenza"; else->"Preleva $q" },
                 fontFamily=Body,fontSize=17.sp,fontWeight=FontWeight.Bold)
         }
     }) {
@@ -345,7 +346,7 @@ private fun EditItemDetailsDialog(
             // 4.24 «Vetrina»: the three everyday actions as an iOS-style segmented control.
             val segShape=RoundedCornerShape(18.dp)
             Row(Modifier.fillMaxWidth().todayGlass(segShape).padding(4.dp).selectableGroup()) {
-                listOf("prelievo" to "Preleva","carico" to "Carica","prestito" to "Presta").forEach { (key,label) ->
+                listOf("prelievo" to "Preleva","carico" to "Carica","prestito" to "Presta").filter{ !model.pickOnly || it.first!="carico" }.forEach { (key,label) ->
                     val on=action==key
                     // selectable + selectableGroup: TalkBack reads «Preleva, selezionato, 1 di 3».
                     Box(Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(14.dp))
@@ -372,7 +373,7 @@ private fun EditItemDetailsDialog(
                     TextButton(onClick={showNote=true},modifier=Modifier.heightIn(min=48.dp)) {
                         Text("+ Aggiungi un motivo",color=TextSecondary,fontWeight=FontWeight.SemiBold,fontSize=14.sp)
                     }
-                TextButton(onClick={action="rettifica"},modifier=Modifier.heightIn(min=48.dp)) {
+                if(!model.pickOnly) TextButton(onClick={action="rettifica"},modifier=Modifier.heightIn(min=48.dp)) {
                     Text(if(action=="rettifica") "Rettifica: scrivi quanti ne hai contati" else "Rettifica la giacenza",
                         color=if(action=="rettifica") Amber else TextSecondary,fontWeight=FontWeight.SemiBold,fontSize=14.sp)
                 }

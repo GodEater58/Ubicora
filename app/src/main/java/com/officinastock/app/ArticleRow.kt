@@ -33,18 +33,19 @@ import androidx.compose.ui.unit.sp
 @Composable fun ArticleRow(entry: StockItem, place: Placement?, model: StockViewModel, compact: Boolean, query: String = "",
     onOpen: () -> Unit, onMenu: () -> Unit, onQuantity: (load: Boolean) -> Unit) {
     val busy = model.ui.busy
+    val pickOnly = model.pickOnly   // 4.31: a pick-only satellite is refused loads by the ViewModel, so it is not offered them
     val current by rememberUpdatedState(entry)
     val swipe = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
         when (value) {
             SwipeToDismissBoxValue.StartToEnd -> if (current.quantity >= 1.0) model.quickMovement(current.id, -1.0)
-            SwipeToDismissBoxValue.EndToStart -> model.quickMovement(current.id, 1.0)
+            SwipeToDismissBoxValue.EndToStart -> if (!pickOnly) model.quickMovement(current.id, 1.0)
             SwipeToDismissBoxValue.Settled -> Unit
         }
         false   // the row always comes back: the swipe is a command, not a removal
     }, positionalThreshold = { width -> width * .35f })   // a clear gesture, not a brush of the thumb while scrolling
     val shape = RoundedCornerShape(if (compact) 16.dp else 22.dp)
     SwipeToDismissBox(state = swipe, modifier = Modifier.fillMaxWidth().clip(shape),
-        enableDismissFromStartToEnd = !busy && entry.quantity >= 1.0, enableDismissFromEndToStart = !busy,
+        enableDismissFromStartToEnd = !busy && entry.quantity >= 1.0, enableDismissFromEndToStart = !busy && !pickOnly,
         backgroundContent = {
             val pick = swipe.dismissDirection == SwipeToDismissBoxValue.StartToEnd
             val idle = swipe.dismissDirection == SwipeToDismissBoxValue.Settled
@@ -103,7 +104,7 @@ import androidx.compose.ui.unit.sp
                     if (!compact) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
                         StepButton(Icons.Outlined.Remove, "Preleva 1 ${entry.unit}. Tieni premuto per scegliere la quantità",
                             enabled = !busy && entry.quantity >= 1.0, onClick = { model.quickMovement(entry.id, -1.0) }, onLong = { onQuantity(false) })
-                        StepButton(Icons.Outlined.Add, "Carica 1 ${entry.unit}. Tieni premuto per scegliere la quantità",
+                        if (!pickOnly) StepButton(Icons.Outlined.Add, "Carica 1 ${entry.unit}. Tieni premuto per scegliere la quantità",
                             enabled = !busy, onClick = { model.quickMovement(entry.id, 1.0) }, onLong = { onQuantity(true) })
                     }
                 }
@@ -138,12 +139,12 @@ import androidx.compose.ui.unit.sp
             }
             Spacer(Modifier.height(8.dp))
             SheetAction(Icons.Outlined.Remove, "Preleva una quantità…", enabled = item.quantity > 0.0) { onDismiss(); onQuantity(false) }
-            SheetAction(Icons.Outlined.Add, "Carica una quantità…") { onDismiss(); onQuantity(true) }
+            if (!model.pickOnly) SheetAction(Icons.Outlined.Add, "Carica una quantità…") { onDismiss(); onQuantity(true) }
             if (place != null) SheetAction(Icons.Outlined.Map, "Dov'è sulla mappa") { onDismiss(); model.showItemOnMap(item.id) }
-            SheetAction(Icons.Outlined.Place, if (place == null) "Assegna un'ubicazione sulla mappa" else "Sposta scegliendo sulla mappa") {
+            if (!model.pickOnly) SheetAction(Icons.Outlined.Place, if (place == null) "Assegna un'ubicazione sulla mappa" else "Sposta scegliendo sulla mappa") {
                 onDismiss(); model.startLocationPick(listOf(item.id))
             }
-            if (model.ui.warehouses.size > 1) SheetAction(Icons.Outlined.SwapHoriz, "Sposta in un'altra sede…", enabled = item.quantity > 0.0) { onDismiss(); onTransfer() }
+            if (!model.pickOnly && model.ui.warehouses.size > 1) SheetAction(Icons.Outlined.SwapHoriz, "Sposta in un'altra sede…", enabled = item.quantity > 0.0) { onDismiss(); onTransfer() }
             SheetAction(Icons.Outlined.PlaylistAdd, "Aggiungi alla lista di prelievo") { model.addToPickList(item.id); onDismiss() }
             SheetAction(Icons.Outlined.QrCode2, "Etichetta QR") { onDismiss(); onLabel() }
             if (hasNfc) SheetAction(Icons.Outlined.Nfc, "Scrivi su tag NFC") { onDismiss(); model.requestNfcWrite(item.id) }
@@ -179,8 +180,9 @@ import androidx.compose.ui.unit.sp
         },
         confirmButton = {
             Button(enabled = valid && !model.ui.busy, onClick = {
-                model.movement(item.id, if (load) quantity!! else -quantity!!, if (load) "Carico rapido" else "Prelievo rapido"); onClose()
-            }) { Text(if (load) "Carica" else "Preleva") }
+                // 4.31: never close on a refused action (autosync running): the typed quantity stays.
+                if (!model.ui.busy) { model.movement(item.id, if (load) quantity!! else -quantity!!, if (load) "Carico rapido" else "Prelievo rapido"); onClose() }
+            }) { Text(if (model.ui.busy) "Attendi…" else if (load) "Carica" else "Preleva") }
         },
         dismissButton = { TextButton(onClick = onClose) { Text("Annulla") } })
 }
@@ -211,7 +213,7 @@ import androidx.compose.ui.unit.sp
         },
         confirmButton = {
             Button(enabled = target != null && QuickQuantity.valid(quantity, false, item.quantity) && !model.ui.busy,
-                onClick = { model.transferToSite(item.id, target!!, quantity!!); onClose() }) { Text("Sposta") }
+                onClick = { if (!model.ui.busy) { model.transferToSite(item.id, target!!, quantity!!); onClose() } }) { Text(if (model.ui.busy) "Attendi…" else "Sposta") }
         },
         dismissButton = { TextButton(onClick = onClose) { Text("Annulla") } })
 }

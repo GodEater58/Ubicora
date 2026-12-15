@@ -39,6 +39,9 @@ object PickRoute {
         return walk(stops.filter { !it.line.skipped }) + walk(stops.filter { it.line.skipped })
     }
 
+    /** 4.31: skipping changes the next article only when it is not skipped yet and another one is still waiting its turn. */
+    fun canSkip(route: List<PickStop>): Boolean = route.firstOrNull()?.line?.skipped == false && route.drop(1).any { !it.line.skipped }
+
     /** Done lines are kept, in the order they were taken, until the list is finished. */
     fun guide(lines: List<PickLine>, items: List<StockItem>, placements: List<Placement>): PickGuide {
         if (lines.isEmpty()) return PickGuide()
@@ -152,7 +155,7 @@ object PickRoute {
                 Text("Scansiona per confermare", fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = { model.skipPick(next.item.id) }, enabled = route.size > 1, modifier = Modifier.weight(1f).height(52.dp),
+                OutlinedButton(onClick = { model.skipPick(next.item.id) }, enabled = PickRoute.canSkip(route), modifier = Modifier.weight(1f).height(52.dp),
                     shape = RoundedCornerShape(16.dp)) { Text("Salta") }
                 OutlinedButton(onClick = { model.removeFromPickList(next.item.id) }, modifier = Modifier.weight(1f).height(52.dp),
                     shape = RoundedCornerShape(16.dp)) { Text("Manca a scaffale", maxLines = 1) }

@@ -17,7 +17,19 @@ class CrashLogTest {
         CrashLog.record(c, IllegalArgumentException("Cannot coerce value to an empty range"))
         val report = CrashLog.take(c)!!
         assertTrue(report.startsWith("Ubicora "))
-        assertTrue(report.contains("IllegalArgumentException: Cannot coerce value to an empty range"))
+        // 4.31: the class and the code lines, never the message (it can hold values of the archive).
+        assertTrue(report.contains("java.lang.IllegalArgumentException"))
+        assertTrue(report.contains("\tat "))
+        assertFalse(report.contains("Cannot coerce"))
         assertNull(CrashLog.take(c))
+    }
+
+    @Test fun aCauseIsKeptWithoutItsMessage() {
+        val report = CrashLog.trace(RuntimeException("SELECT * FROM items WHERE name='Segreto'",
+            IllegalStateException("valore 42")))
+        assertTrue(report.contains("java.lang.RuntimeException"))
+        assertTrue(report.contains("Caused by: java.lang.IllegalStateException"))
+        assertFalse(report.contains("Segreto"))
+        assertFalse(report.contains("valore 42"))
     }
 }

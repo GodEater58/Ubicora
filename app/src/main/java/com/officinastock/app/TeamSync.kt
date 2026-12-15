@@ -70,6 +70,19 @@ class TeamSync(private val stock: StockDb) {
         /** 4.15: photos asked for and carried by one file; what does not fit follows at the next exchanges. */
         private const val MAX_PHOTO_WANTS = 60
         private const val MAX_PHOTO_BYTES = 8 * 1024 * 1024
+        /** 4.31: the conflict raised when the central restored a backup; dismissing it is what lifts the hold on deletions. */
+        private const val HOLD_ITEM = "Telefono centrale"
+        /**
+         * 4.31: a satellite's change counter restarts from the clock at a restore (see BackupArchive), so a number
+         * further than this ahead of the central's clock is not a real counter: it would make the real changes look old.
+         */
+        private const val MAX_SEQ_AHEAD_MS = 30L * 86_400_000L
+        /** 4.31: confirmed changes stay in the satellite's outbox this long, to be sent again if the central goes back to an older archive. */
+        private const val RETAIN_CONFIRMED_MS = 30L * 86_400_000L
+        private fun secretHash(device: String, secret: String): String =
+            java.security.MessageDigest.getInstance("SHA-256").digest("$device:$secret".toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        private fun secretMatches(device: String, secret: String, hash: String) =
+            secret.isNotEmpty() && java.security.MessageDigest.isEqual(secretHash(device, secret).toByteArray(), hash.toByteArray())
     }
     private val db get() = stock.writableDatabase
     /** Photos of articles removed by the last central update: deleted once the update is committed. */
@@ -77,11 +90,16 @@ class TeamSync(private val stock: StockDb) {
     private fun dropRemovedPhotos() { stock.deletePhotoFiles(removedPhotos); removedPhotos.clear() }
     private fun setting(key: String) = TeamSyncSchema.setting(db, key)
     private fun deviceUid(): String = setting("device_uid") ?: UUID.randomUUID().toString().also { TeamSyncSchema.put(db, "device_uid", it) }
+    /** 4.31: this phone's secret for the central (the letters and ids travel to everyone, this never does). Kept when leaving, like the uid. */
+    private fun peerSecret(): String = setting("peer_secret") ?: java.security.SecureRandom().let { r ->
+        ByteArray(24).also { r.nextBytes(it) }.joinToString("") { "%02x".format(it) } }.also { TeamSyncSchema.put(db, "peer_secret", it) }
+    /** 4.31: last change number of this phone that the central confirmed (rows up to it are kept for a while, not pending). */
+    private fun confirmedSeq(): Long = setting("outbox_confirmed")?.toLongOrNull() ?: 0L
 
     fun status(): TeamSyncStatus {
         val role = when (setting("role")) { "central" -> TeamRole.CENTRAL; "satellite" -> TeamRole.SATELLITE; else -> TeamRole.NONE }
         if (role == TeamRole.NONE) return TeamSyncStatus()
-        val pending = db.rawQuery("SELECT COUNT(*) FROM team_sync_outbox", null).use { it.moveToFirst(); it.getInt(0) }
+        val pending = db.rawQuery("SELECT COUNT(*) FROM team_sync_outbox WHERE seq>?", arrayOf(confirmedSeq().toString())).use { it.moveToFirst(); it.getInt(0) }
         val peers = db.rawQuery("SELECT letter,processed_seq,last_import FROM team_sync_peers ORDER BY letter", null).use { c ->
             buildList { while (c.moveToNext()) add(TeamPeer(c.getString(0), c.getLong(1), c.getLong(2))) } }
         val conflicts = db.rawQuery("SELECT id,letter,item,detail,created_at FROM team_sync_conflicts ORDER BY id DESC LIMIT 200", null).use { c ->
@@ -317,7 +335,7 @@ class TeamSync(private val stock: StockDb) {
         require(ArticleCodes.isSatelliteLetter(letter)) { "Scegli una lettera da B a Z" }
         require(setting("role") == null) { "Questo telefono è già collegato a una sincronizzazione" }
         write(out, JSONObject().put("format", JOIN).put("version", 1).put("device_uid", deviceUid())
-            .put("letter", letter).put("created_at", System.currentTimeMillis()), password)
+            .put("secret", peerSecret()).put("letter", letter).put("created_at", System.currentTimeMillis()), password)
     }
 
     data class JoinAccepted(val letter: String, val inviteCode: String?)
@@ -341,6 +359,7 @@ class TeamSync(private val stock: StockDb) {
         val ticket = opened ?: throw IllegalArgumentException(if (setting("invite_until") != null && activeInvite() == null)
                 "Password errata o QR scaduto: sul centrale mostra un QR nuovo" else "Password della squadra errata: controlla e riprova")
         val device = ticket.getString("device_uid"); val letter = ticket.getString("letter")
+        val secret = ticket.optString("secret")   // 4.31: absent in tickets of older versions
         require(ArticleCodes.isSatelliteLetter(letter) && device.isNotBlank()) { "Richiesta di collegamento non valida" }
         val sql = db
         sql.beginTransaction()
@@ -348,12 +367,15 @@ class TeamSync(private val stock: StockDb) {
             val owner = sql.rawQuery("SELECT device_uid FROM team_sync_peers WHERE letter=?", arrayOf(letter)).use {
                 if (it.moveToFirst()) it.getString(0) else null }
             require(owner == null || owner == device) { "La lettera $letter è già usata da un altro telefono: scegline un'altra" }
-            val previous = sql.rawQuery("SELECT letter FROM team_sync_peers WHERE device_uid=?", arrayOf(device)).use {
-                if (it.moveToFirst()) it.getString(0) else null }
+            val previous = sql.rawQuery("SELECT letter,secret_hash FROM team_sync_peers WHERE device_uid=?", arrayOf(device)).use {
+                if (it.moveToFirst()) it.getString(0) to (if (it.isNull(1)) null else it.getString(1)) else null }
+            val pinned = previous?.second
+            require(pinned == null || secretMatches(device, secret, pinned)) { "Questo telefono è già collegato con un'altra chiave: scollega e ricollega il satellite" }
+            val hash = if (secret.isNotEmpty() && pinned == null) secretHash(device, secret) else null
             if (previous != null) {
-                sql.update("team_sync_peers", ContentValues().apply { put("letter", letter) }, "device_uid=?", arrayOf(device))
-                moveScope(sql, previous, letter)
-            } else sql.insertOrThrow("team_sync_peers", null, ContentValues().apply { put("device_uid", device); put("letter", letter) })
+                sql.update("team_sync_peers", ContentValues().apply { put("letter", letter); hash?.let { put("secret_hash", it) } }, "device_uid=?", arrayOf(device))
+                moveScope(sql, previous.first, letter)
+            } else sql.insertOrThrow("team_sync_peers", null, ContentValues().apply { put("device_uid", device); put("letter", letter); hash?.let { put("secret_hash", it) } })
             sql.setTransactionSuccessful()
         } finally { sql.endTransaction() }
         return JoinAccepted(letter, usedCode)
@@ -366,13 +388,13 @@ class TeamSync(private val stock: StockDb) {
      */
     fun leave(force: Boolean = false) {
         require(force || setting("role") != "satellite" ||
-            db.rawQuery("SELECT COUNT(*) FROM team_sync_outbox", null).use { it.moveToFirst(); it.getInt(0) } == 0) {
+            db.rawQuery("SELECT COUNT(*) FROM team_sync_outbox WHERE seq>?", arrayOf(confirmedSeq().toString())).use { it.moveToFirst(); it.getInt(0) } == 0) {
             "Ci sono modifiche non ancora inviate al centrale: inviale prima di scollegare il telefono"
         }
         val sql = db
         sql.beginTransaction()
         try {
-            sql.delete("team_sync_settings", "key<>'device_uid'", null)
+            sql.delete("team_sync_settings", "key NOT IN ('device_uid','peer_secret')", null)   // 4.31: the secret stays with the identity
             for (t in listOf("team_sync_outbox", "team_sync_peers", "team_sync_conflicts", "team_loans", "team_edits")) sql.delete(t, null, null)
             sql.setTransactionSuccessful()
         } finally { sql.endTransaction() }
@@ -399,7 +421,7 @@ class TeamSync(private val stock: StockDb) {
         val (site, category) = db.rawQuery("SELECT warehouse_id,category FROM items WHERE id=?", arrayOf(itemId.toString()))
             .use { if (it.moveToFirst()) it.getLong(0) to it.getString(1) else null } ?: return DetailsEdit.DIRECT
         if (site !in teamIds()) return DetailsEdit.DIRECT
-        if (db.rawQuery("SELECT 1 FROM team_sync_outbox WHERE kind='ITEM' AND ref_id=?", arrayOf(itemId.toString())).use { it.moveToFirst() })
+        if (db.rawQuery("SELECT 1 FROM team_sync_outbox WHERE kind='ITEM' AND ref_id=? AND seq>?", arrayOf(itemId.toString(), confirmedSeq().toString())).use { it.moveToFirst() })
             return DetailsEdit.DIRECT
         val scope = lines(setting("scope"))
         require(isMaintainer(scope)) {
@@ -437,6 +459,14 @@ class TeamSync(private val stock: StockDb) {
         require(setting("role") == "central") { "I permessi li assegna il telefono centrale" }
         require(ArticleCodes.isSatelliteLetter(letter)) { "Lettera non valida" }
         TeamSyncSchema.put(db, "scope:$letter", PICK_ONLY)
+    }
+    /**
+     * 4.31, central: forgets the secret of satellite [letter] (e.g. its backup was restored from before 4.31 and it
+     * generated a new one); the next file it sends pins the new one. Only for a phone the owner knows is genuine.
+     */
+    fun resetPeerKey(letter: String) {
+        require(setting("role") == "central") { "Le chiavi dei satelliti le gestisce il telefono centrale" }
+        db.execSQL("UPDATE team_sync_peers SET secret_hash=NULL WHERE letter=?", arrayOf(letter))
     }
     private fun scopes(): Map<String, List<String>> =
         db.rawQuery("SELECT key,value FROM team_sync_settings WHERE key LIKE 'scope:%'", null).use { c ->
@@ -506,9 +536,22 @@ class TeamSync(private val stock: StockDb) {
     /** Identifies the shared warehouse (the same on the central and on every satellite). */
     fun warehouseUid(): String? = if (setting("role") == null) null else setting("warehouse_uid")
 
-    fun dismissConflicts() {
-        db.delete("team_sync_conflicts", null, null)
-        db.delete("team_sync_settings", "key='deletions_on_hold'", null)   // checked: the central is right again
+    /**
+     * Forgets the conflicts ([ids] = only those, default all). 4.31: deletions on hold (central restored a
+     * backup) are released only when that very conflict is dismissed, never by dismissing movement conflicts.
+     */
+    fun dismissConflicts(ids: Collection<Long>? = null) {
+        val sql = db
+        sql.beginTransaction()
+        try {
+            val hold = sql.rawQuery("SELECT id FROM team_sync_conflicts WHERE letter='A' AND item=?", arrayOf(HOLD_ITEM)).use { c ->
+                buildList { while (c.moveToNext()) add(c.getLong(0)) } }
+            val gone = ids?.toSet()
+            if (gone == null) sql.delete("team_sync_conflicts", null, null)
+            else gone.forEach { sql.delete("team_sync_conflicts", "id=?", arrayOf(it.toString())) }
+            if (gone == null || hold.any { it in gone }) sql.delete("team_sync_settings", "key='deletions_on_hold'", null)   // checked: the central is right again
+            sql.setTransactionSuccessful()
+        } finally { sql.endTransaction() }
     }
 
     // ---------------------------------------------------------------- 4.21 cards changed by maintainers
@@ -715,6 +758,8 @@ class TeamSync(private val stock: StockDb) {
         val state = JSONObject().put("format", SNAPSHOT).put("version", 1).put("epoch", epoch)
             .put("warehouse_uid", setting("warehouse_uid")).put("central", deviceUid())
             .put("created_at", System.currentTimeMillis())
+            // 4.31: counts the updates, so a central with its clock behind is not taken for an old one (older satellites use created_at).
+            .put("state_counter", ((setting("state_counter")?.toLongOrNull() ?: 0L) + 1).also { TeamSyncSchema.put(db, "state_counter", it.toString()) })
         val site = siteJson(read, warehouseId)
         for (key in listOf("warehouse", "placements", "walls", "items")) state.put(key, site.get(key))
         // 4.18: the other sites of the company (older versions ignore this field and keep working on the first site).
@@ -762,18 +807,26 @@ class TeamSync(private val stock: StockDb) {
         val sql = db
         sql.beginTransaction()
         try {
-            val known = sql.rawQuery("SELECT letter,processed_seq FROM team_sync_peers WHERE device_uid=?", arrayOf(device)).use {
-                if (it.moveToFirst()) it.getString(0) to it.getLong(1) else null }
+            val known = sql.rawQuery("SELECT letter,processed_seq,secret_hash FROM team_sync_peers WHERE device_uid=?", arrayOf(device)).use {
+                if (it.moveToFirst()) Triple(it.getString(0), it.getLong(1), if (it.isNull(2)) null else it.getString(2)) else null }
+            // 4.31: letter and uid are public (the state lists them), so the phone proves who it is with its secret.
+            // Phones that never sent one (older versions) are pinned with the first secret they send.
+            val secret = changes.optString("secret")
+            val pinned = known?.third
+            require(pinned == null || secretMatches(device, secret, pinned)) { "Il file non proviene dal telefono $letter: chiave non valida" }
+            val newHash = if (secret.isNotEmpty() && pinned == null) secretHash(device, secret) else null
             val owner = sql.rawQuery("SELECT device_uid FROM team_sync_peers WHERE letter=?", arrayOf(letter)).use {
                 if (it.moveToFirst()) it.getString(0) else null }
             require(owner == null || owner == device) { "La lettera $letter è già di un altro telefono: ricollega il satellite con un'altra lettera" }
             if (known == null) sql.insertOrThrow("team_sync_peers", null, ContentValues().apply {
-                put("device_uid", device); put("letter", letter) })
+                put("device_uid", device); put("letter", letter); newHash?.let { put("secret_hash", it) } })
             else if (known.first != letter) {
-                sql.update("team_sync_peers", ContentValues().apply { put("letter", letter) }, "device_uid=?", arrayOf(device))
+                sql.update("team_sync_peers", ContentValues().apply { put("letter", letter); newHash?.let { put("secret_hash", it) } }, "device_uid=?", arrayOf(device))
                 moveScope(sql, known.first, letter)
-            }
-            var processed = known?.second ?: 0L
+            } else if (newHash != null) sql.update("team_sync_peers", ContentValues().apply { put("secret_hash", newHash) }, "device_uid=?", arrayOf(device))
+            val processedBefore = known?.second ?: 0L
+            var processed = processedBefore
+            val maxSeq = System.currentTimeMillis() + MAX_SEQ_AHEAD_MS
             // 4.15: movements applied from this file belong to that satellite (rolled back with the transaction on failure).
             TeamSyncSchema.put(sql, "actor", letter)
             val scope = setting("scope:$letter")?.let { lines(it).toSet() }
@@ -786,10 +839,16 @@ class TeamSync(private val stock: StockDb) {
             var articles = 0; var moves = 0; var locations = 0; var skipped = 0; var conflicts = 0
             // 4.25: a transfer between sites travels as an exit and an entry: both or neither.
             var transferOut: Pair<Long, Double>? = null; var transferOutFailed = false
+            var newest = 0L
             for (i in 0 until events.length()) {
-                val e = events.getJSONObject(i)
-                val seq = e.getLong("seq")
+                // 4.31: an event that cannot even be read is noted and skipped, never a reason to refuse the whole file.
+                val e = events.optJSONObject(i)
+                val seq = e?.optLong("seq", -1L) ?: -1L
+                if (e == null || seq <= 0L || !e.has("kind")) { conflict(sql, letter, "Modifica n. ${i + 1}", "modifica illeggibile nel file: ignorata"); conflicts++; continue }
+                if (seq > maxSeq) { conflict(sql, letter, "Modifica n. $seq", "numero di modifica non plausibile: ignorata"); conflicts++; continue }
+                newest = maxOf(newest, seq)
                 if (seq <= processed) { skipped++; continue }
+                try {
                 // Each file holds every change not yet confirmed, so a gap in the numbering only
                 // follows a forced disconnection or a restored backup: nothing to wait for.
                 when (e.getString("kind")) {
@@ -857,36 +916,55 @@ class TeamSync(private val stock: StockDb) {
                         }
                     }
                     "SKIP" -> skipped++
-                    else -> throw IllegalArgumentException("Modifica sconosciuta nel file")
+                    else -> { conflict(sql, letter, "Modifica n. $seq", "tipo di modifica sconosciuto (${e.optString("kind").take(20)}): ignorata, aggiorna l'app del centrale"); conflicts++ }
+                }
+                } catch (ex: Exception) {
+                    // 4.31: a malformed event (bad field, unreadable article) becomes a conflict and the numbering moves on.
+                    conflict(sql, letter, "Modifica n. $seq", "modifica non valida: ${ex.message ?: "dati non leggibili"}"); conflicts++
                 }
                 processed = maxOf(processed, seq)   // a file out of order never moves the mark back
             }
             sql.update("team_sync_peers", ContentValues().apply { put("processed_seq", processed); put("last_import", System.currentTimeMillis()) },
                 "device_uid=?", arrayOf(device))
             TeamSyncSchema.put(sql, "actor", "")
+            // 4.31: the snapshot parts below (edits, photos, loans) describe the phone when the file was made: a replayed or
+            // out-of-order older file must not overwrite what a newer one said. It is newer when it brings changes not seen
+            // before, or when it was made no earlier than the last one applied (the satellite's clock, only for this comparison).
+            val madeAt = minOf(changes.optLong("created_at", 0L), System.currentTimeMillis() + 86_400_000L)
+            val lastAt = setting("peer_file_at:$device")?.toLongOrNull() ?: 0L
+            val fresh = newest > processedBefore || madeAt >= lastAt
+            if (fresh && madeAt > lastAt) TeamSyncSchema.put(sql, "peer_file_at:$device", madeAt.toString())
             // 4.21: card changes of a maintainer wait here for validation (older files have none).
             var edits = 0
-            changes.optJSONArray("edits")?.let { list ->
+            changes.optJSONArray("edits")?.takeIf { fresh }?.let { list ->
                 require(list.length() <= MAX_EDITS) { "File troppo grande" }
-                for (i in 0 until list.length()) if (receiveEdit(sql, letter, scope, ids, list.getJSONObject(i))) edits++
+                for (i in 0 until list.length()) {
+                    // 4.31: one malformed card change is noted, the others (and the movements above) still count.
+                    runCatching { receiveEdit(sql, letter, scope, ids, list.getJSONObject(i)) }
+                        .onSuccess { if (it) edits++ }
+                        .onFailure { conflict(sql, letter, "Modifica scheda n. ${i + 1}", "richiesta non valida: ${it.message ?: "dati non leggibili"}"); conflicts++ }
+                }
             }
             sql.delete("team_edits", "status<>'pending' AND decided_at>0 AND decided_at<?",
                 arrayOf((System.currentTimeMillis() - 180 * 86_400_000L).toString()))
-            // 4.15: the satellite's open loans replace what was known of it (a file of an older version has none: nothing changes).
-            changes.optJSONArray("photo_offers")?.let { offers ->
-                for (i in 0 until minOf(offers.length(), MAX_PHOTO_WANTS)) {
-                    val o = offers.optJSONObject(i) ?: continue
-                    val target = teamItem(sql, ids, o.optString("item")) ?: continue
-                    val free = sql.rawQuery("SELECT 1 FROM items WHERE id=? AND photo_file IS NULL", arrayOf(target.first.toString())).use { it.moveToFirst() }
-                    if (free) receivePhoto(sql, target.second, o.optString("item"), o.optString("photo"), changes.optJSONObject("photos"))
+            if (fresh) {
+                // 4.15: the satellite's open loans replace what was known of it (a file of an older version has none: nothing changes).
+                changes.optJSONArray("photo_offers")?.let { offers ->
+                    for (i in 0 until minOf(offers.length(), MAX_PHOTO_WANTS)) {
+                        val o = offers.optJSONObject(i) ?: continue
+                        val target = teamItem(sql, ids, o.optString("item")) ?: continue
+                        val free = sql.rawQuery("SELECT 1 FROM items WHERE id=? AND photo_file IS NULL", arrayOf(target.first.toString())).use { it.moveToFirst() }
+                        if (free) receivePhoto(sql, target.second, o.optString("item"), o.optString("photo"), changes.optJSONObject("photos"))
+                    }
                 }
-            }
-            changes.optJSONArray("photo_wants")?.let { wants ->
-                TeamSyncSchema.put(sql, "photo_wants:$letter", (0 until minOf(wants.length(), MAX_PHOTO_WANTS)).joinToString("\n") { wants.optString(it) })
-            }
-            changes.optJSONArray("loans")?.let { loans ->
-                sql.delete("team_loans", "letter=?", arrayOf(letter))
-                storeLoans(sql, loans, forced = letter, skip = null)
+                changes.optJSONArray("photo_wants")?.let { wants ->
+                    TeamSyncSchema.put(sql, "photo_wants:$letter", (0 until minOf(wants.length(), MAX_PHOTO_WANTS)).joinToString("\n") { wants.optString(it) })
+                }
+                changes.optJSONArray("loans")?.let { loans ->
+                    sql.delete("team_loans", "letter=?", arrayOf(letter))
+                    runCatching { storeLoans(sql, loans, forced = letter, skip = null) }
+                        .onFailure { conflict(sql, letter, "Prestiti", "elenco prestiti non valido nel file: ${it.message ?: "dati non leggibili"}"); conflicts++ }
+                }
             }
             sql.setTransactionSuccessful()
             return TeamImportResult(articles, moves, locations, skipped, conflicts, letter, edits = edits)
@@ -902,7 +980,7 @@ class TeamSync(private val stock: StockDb) {
         val events = JSONArray()
         val newPhotos = LinkedHashSet<String>()
         val siteUid = extraSites() + (setting("warehouse_id")!!.toLong() to setting("warehouse_uid").orEmpty())
-        read.rawQuery("SELECT seq,kind,ref_id,created_at FROM team_sync_outbox ORDER BY seq", null).use { c ->
+        read.rawQuery("SELECT seq,kind,ref_id,created_at FROM team_sync_outbox WHERE seq>? ORDER BY seq", arrayOf(confirmedSeq().toString())).use { c ->
             while (c.moveToNext()) {
                 val seq = c.getLong(0); val ref = c.getLong(2)
                 val e = JSONObject().put("seq", seq).put("kind", c.getString(1))
@@ -954,7 +1032,7 @@ class TeamSync(private val stock: StockDb) {
                 .put("change", JSONObject(c.getString(3))).put("at", c.getLong(4)))
         }
         write(out, JSONObject().put("format", CHANGES).put("version", 1).put("warehouse_uid", setting("warehouse_uid")).put("edits", edits)
-            .put("device_uid", deviceUid()).put("letter", setting("letter")).put("created_at", System.currentTimeMillis())
+            .put("device_uid", deviceUid()).put("secret", peerSecret()).put("letter", setting("letter")).put("created_at", System.currentTimeMillis())
             .put("events", events).put("photos", photosJson(newPhotos))
             .put("photo_wants", JSONArray(lines(setting("photo_wants")).take(MAX_PHOTO_WANTS))).put("photo_offers", offers).put("loans", teamIds().fold(JSONArray()) { all, id -> ownLoans(read, id, setting("letter").orEmpty(), all) }))
         return events.length() + edits.length()
@@ -967,7 +1045,17 @@ class TeamSync(private val stock: StockDb) {
         require(state.getString("warehouse_uid") == setting("warehouse_uid")) { "Il file appartiene a un altro magazzino" }
         // An older state would delete articles created since and orphan movements still in the outbox.
         val stateAt = state.optLong("created_at", 0L)
-        require(stateAt == 0L || stateAt >= (setting("state_at")?.toLongOrNull() ?: 0L)) {
+        // 4.31: a central that numbers its updates is compared by that number (its clock may be behind); the wall clock is
+        // kept for older centrals and for a central that went back to an archive (new epoch). A replaced central starts afresh.
+        val counter = state.optLong("state_counter", 0L)
+        val sameCentral = state.optString("central").isNotEmpty() && state.optString("central") == setting("state_central")
+        val sameEpoch = state.optString("epoch").let { it.isNotEmpty() && it == setting("central_epoch") }
+        val inOrder = when {
+            counter > 0L && !sameCentral && setting("state_central") != null -> true
+            counter > 0L && sameCentral && sameEpoch && setting("state_counter") != null -> counter >= (setting("state_counter")?.toLongOrNull() ?: 0L)
+            else -> stateAt == 0L || stateAt >= (setting("state_at")?.toLongOrNull() ?: 0L)
+        }
+        require(inOrder) {
             "Questo aggiornamento del centrale è più vecchio di quello già importato: chiedi al centrale un file nuovo"
         }
         val sql = db
@@ -1073,14 +1161,20 @@ class TeamSync(private val stock: StockDb) {
         val letterOwner = state.getJSONObject("letters").let { l -> l.keys().asSequence().firstOrNull { l.getString(it) == setting("letter") } }
         require(letterOwner == null || letterOwner == me) { "La lettera ${setting("letter")} risulta di un altro telefono" }
         state.optLong("created_at", 0L).takeIf { it > 0L }?.let { TeamSyncSchema.put(sql, "state_at", it.toString()) }
-        // Changes the central has processed are confirmed: they leave the outbox.
-        sql.delete("team_sync_outbox", "seq<=?", arrayOf(processed.toString()))
+        state.optLong("state_counter", 0L).takeIf { it > 0L }?.let { TeamSyncSchema.put(sql, "state_counter", it.toString()) }
+            ?: sql.delete("team_sync_settings", "key='state_counter'", null)
+        state.optString("central").takeIf { it.isNotEmpty() }?.let { TeamSyncSchema.put(sql, "state_central", it) }
+        // Changes the central has processed are confirmed. 4.31: they stay in the outbox for a while (as confirmed, no longer sent):
+        // if the central went back to an older archive its number is lower than the one already seen, and the rows after it are sent again.
+        val now = System.currentTimeMillis()
+        TeamSyncSchema.put(sql, "outbox_confirmed", (if (processed < confirmedSeq()) processed else maxOf(processed, confirmedSeq())).toString())
+        sql.delete("team_sync_outbox", "seq<=? AND created_at<?", arrayOf(confirmedSeq().toString(), (now - RETAIN_CONFIRMED_MS).toString()))
         // What is still pending stays on top of the central state.
         val pendingDelta = mutableMapOf<Long, Double>()
         val pendingLocate = mutableSetOf<Long>()
         val pendingItems = mutableSetOf<Long>()
         sql.rawQuery("""SELECT o.kind,o.ref_id,m.item_id,m.delta FROM team_sync_outbox o
-            LEFT JOIN movements m ON o.kind='MOVE' AND m.id=o.ref_id""", null).use { c ->
+            LEFT JOIN movements m ON o.kind='MOVE' AND m.id=o.ref_id WHERE o.seq>?""", arrayOf(confirmedSeq().toString())).use { c ->
             while (c.moveToNext()) when (c.getString(0)) {
                 "MOVE" -> if (!c.isNull(2)) pendingDelta[c.getLong(2)] = (pendingDelta[c.getLong(2)] ?: 0.0) + c.getDouble(3)
                 "LOCATE" -> pendingLocate.add(c.getLong(1))
@@ -1098,7 +1192,7 @@ class TeamSync(private val stock: StockDb) {
                 // 4.25: the central went back to an older archive: what it no longer has may be real work done after
                 // its backup. Nothing is deleted here until someone has checked («Ho controllato» on the conflicts).
                 TeamSyncSchema.put(sql, "deletions_on_hold", "1")
-                conflict(sql, "A", "Telefono centrale", "Il centrale ha ripristinato un backup: gli articoli che non ha più restano " +
+                conflict(sql, "A", HOLD_ITEM, "Il centrale ha ripristinato un backup: gli articoli che non ha più restano " +
                     "su questo telefono finché non controlli. Poi premi «Ho controllato».")
             }
             TeamSyncSchema.put(sql, "central_epoch", epoch)
@@ -1165,7 +1259,7 @@ class TeamSync(private val stock: StockDb) {
         }
         TeamSyncSchema.put(sql, "known_peers", JSONObject().put("processed", state.getJSONObject("processed"))
             .put("letters", state.getJSONObject("letters")).put("scopes", state.optJSONObject("scopes") ?: JSONObject()).toString())
-        val stillPending = sql.rawQuery("SELECT COUNT(*) FROM team_sync_outbox", null).use { c -> c.moveToFirst(); c.getInt(0) }
+        val stillPending = sql.rawQuery("SELECT COUNT(*) FROM team_sync_outbox WHERE seq>?", arrayOf(confirmedSeq().toString())).use { c -> c.moveToFirst(); c.getInt(0) }
         return TeamImportResult(updated, 0, 0, stillPending, 0, removed = removed)
     }
 

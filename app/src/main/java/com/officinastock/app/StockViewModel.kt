@@ -32,7 +32,7 @@ class StockViewModel(app: Application): AndroidViewModel(app) {
     private var pendingCsvImport: Pair<Long,List<CsvImportRow>>? = null
     var pendingBackupPassword=""
     var pendingRestorePassword=""
-    fun lockForBackground() { link.stop();nfcWritePayload=null;ui=ui.copy(burstMode=false,burstItemId=null,burstQty=1.0,scanSignal=null,teamQr=null,scanRequest=0,nfcWrite=null,shelfCheck=null,shelfOpenId=null,mapFindItemId=null,pendingCode=null);clearMapHistory();pendingWalls.clear();ui=ui.copy(locationPickItemIds=null,mapFocusPlacementId=null);backgroundGeneration++;archiveAuthorization=null;pendingCsvImport=null;pendingBackupPassword="";pendingRestorePassword="";ui=ui.copy(sessionLocked=true,createdItemId=null,scannedItemId=null,csvPreviewCount=null) }
+    fun lockForBackground() { link.stop();nfcWritePayload=null;ui=ui.copy(burstMode=false,burstItemId=null,burstQty=1.0,scanSignal=null,teamQr=null,scanRequest=0,pickScanItemId=null,pickScanMissedId=null,nfcWrite=null,shelfCheck=null,shelfOpenId=null,mapFindItemId=null,pendingCode=null);clearMapHistory();pendingWalls.clear();ui=ui.copy(locationPickItemIds=null,mapFocusPlacementId=null);backgroundGeneration++;archiveAuthorization=null;pendingCsvImport=null;pendingBackupPassword="";pendingRestorePassword="";ui=ui.copy(sessionLocked=true,createdItemId=null,scannedItemId=null,csvPreviewCount=null) }
 
     private var pendingNewItem: Long? = null
     fun acknowledgeNewItem() { ui = ui.copy(createdItemId = null) }
@@ -42,8 +42,10 @@ class StockViewModel(app: Application): AndroidViewModel(app) {
         if(ui.items.any { it.id==itemId }) ui=ui.copy(scannedItemId=itemId,shelfOpenId=null,message=null)
     }
     /** Lookup locale. Nessuna movimentazione viene mai eseguita automaticamente da una scansione. */
-    fun handleScannedCode(raw: String) {
+    fun handleScannedCode(raw: String, fromCamera: Boolean = true) {
         TeamQr.parse(raw)?.let { invite ->
+            // 4.31: an exported NFC/intent entry point would let any tag open the join flow; invites need the camera.
+            if(!fromCamera) { ui=ui.copy(message="Gli inviti alla squadra si leggono solo con la fotocamera"); return }
             ui=if(ui.team.role!=TeamRole.NONE) ui.copy(message="Questo telefono è già collegato a una sincronizzazione",burstMode=false)
             else ui.copy(teamQr=invite,message=null,burstMode=false,burstItemId=null)
             return
@@ -169,7 +171,7 @@ class StockViewModel(app: Application): AndroidViewModel(app) {
     fun handleNfcText(text:String?) {
         if(ui.profile==null || ui.sessionLocked || ui.warehouse==null || ui.busy) return
         if(text==null) ui=ui.copy(message="Tag NFC vuoto o non di Ubicora. Per prepararlo: apri un articolo › «Tag NFC».")
-        else handleScannedCode(text)
+        else handleScannedCode(text,fromCamera=false)
     }
     // ---- 4.15 shelf check ----
     fun startShelfCheck(placementId:Long?=null) { if(!ui.busy) ui=ui.copy(shelfCheck=ShelfCheck(placementId?.takeIf{id->ui.placements.any{it.id==id}}),burstMode=false,burstItemId=null,message=null) }
@@ -354,7 +356,8 @@ class StockViewModel(app: Application): AndroidViewModel(app) {
         ui=snapshot.copy(initialized=true,sessionLocked=ui.sessionLocked,mapFocusPlacementId=ui.mapFocusPlacementId,
             // 4.10.2: a reload must not end burst picking or drop a pending scanner/QR request.
             burstMode=ui.burstMode && snapshot.warehouse?.id==ui.warehouse?.id,burstCount=ui.burstCount,burstQty=ui.burstQty,scanSignal=ui.scanSignal,
-            pickList=if(snapshot.warehouse?.id==ui.warehouse?.id) ui.pickList.filter{l->snapshot.items.any{it.id==l.itemId}} else emptyList(),
+            // 4.31: a list left with only done rows (its open ones deleted) closes instead of showing ghost rows.
+            pickList=if(snapshot.warehouse?.id==ui.warehouse?.id) PickLists.finished(ui.pickList.filter{l->snapshot.items.any{it.id==l.itemId}}) else emptyList(),
             pickScanItemId=ui.pickScanItemId,pickScanMissedId=ui.pickScanMissedId,nfcWrite=ui.nfcWrite,siteHits=ui.siteHits,
             shelfCheck=ui.shelfCheck?.takeIf{snapshot.warehouse?.id==ui.warehouse?.id},
             burstItemId=ui.burstItemId?.takeIf{id->snapshot.items.any{it.id==id}},
@@ -464,11 +467,13 @@ class StockViewModel(app: Application): AndroidViewModel(app) {
     // lose it. If the revert fails (e.g. the structure was deleted meanwhile) it is dropped on purpose.
     fun undoMap() {
         if(refusedWhileBusy()) return
+        if(ui.warehouse==null) return   // 4.31: runMap would drop it without a site: keep the edit on its stack
         val edit=mapUndo.removeLastOrNull() ?: return
         runMap({edit.revert(db)}) { inverse -> mapRedo.addLast(inverse) }
     }
     fun redoMap() {
         if(refusedWhileBusy()) return
+        if(ui.warehouse==null) return   // 4.31: same as undoMap
         val edit=mapRedo.removeLastOrNull() ?: return
         runMap({edit.revert(db)}) { inverse -> mapUndo.addLast(inverse) }
     }
@@ -487,7 +492,10 @@ class StockViewModel(app: Application): AndroidViewModel(app) {
         refresh()
     }
     fun unlock(profile: Profile,pin: String) = execute {
-        require(db.authenticate(profile.id,pin)) { "PIN errato" }
+        // 4.31: backups no longer carry the PIN: the first PIN typed on a restored profile becomes its new PIN.
+        val archive=BackupArchive(getApplication(),db)
+        if(archive.pinPending(profile.id)) require(archive.setRestoredPin(profile.id,pin)) { "PIN non impostato" }
+        else require(db.authenticate(profile.id,pin)) { "PIN errato" }
         BiometricLogin.pinUsed(getApplication(),profile.id)   // 4.21.1: the fingerprint is good for 7 more days
         pendingProfileId=profile.id
     }
@@ -526,6 +534,8 @@ class StockViewModel(app: Application): AndroidViewModel(app) {
         execute {
             // 4.19.2: on a satellite both sites must be in the team, or the central would see only half of the transfer.
             require(!satellite || (t.covers(ui.warehouse?.id) && t.covers(site.id))) { "Da questo telefono si sposta solo tra le sedi della squadra" }
+            // 4.31: a transfer loads the other site: same rule as a load (also refuses pick-only phones).
+            requireDepartment(listOf(itemId),"lo sposta il telefono centrale")
             db.transferToSite(itemId,site.id,quantity,createMissing=!satellite)
         }
     }
@@ -794,6 +804,8 @@ class StockViewModel(app: Application): AndroidViewModel(app) {
     }
     fun consumeStockLot(lotId:Long,quantity:Double,discard:Boolean=false) = execute {
         require(ui.businessMode && !ui.sessionLocked){"Attiva la modalità aziendale"}
+        // 4.31: a discard is an adjustment, not a pick: same rule as reconcileQuantity.
+        if(discard) requireDepartment(listOf(requireNotNull(ui.stockLots.firstOrNull{it.id==lotId}){"Lotto non disponibile"}.itemId),"lo scarto lo fa il telefono centrale")
         trace.consumeLot(requireWarehouse(),lotId,quantity,managerActor(),discard)
     }
     fun createStockSerial(itemId:Long,serial:String) = execute {
@@ -828,12 +840,17 @@ class StockViewModel(app: Application): AndroidViewModel(app) {
         operations.advanceOrder(requireWarehouse(),id,action,managerActor())
     }
     fun receivePurchase(id:Long,quantity:Double) = execute {
+        // 4.31: a receipt is a load: same department/pick-only rule as movement().
+        requireDepartment(listOf(requireNotNull(ui.orders.firstOrNull{it.id==id}){"Ordine non disponibile"}.itemId),"il carico lo fa il telefono centrale")
         operations.receiveOrderQuantity(requireWarehouse(),id,quantity,managerActor())
     }
     fun requestCycleCount(itemId:Long,counted:Double,reason:String) = execute {
+        requireDepartment(listOf(itemId),"la rettifica la fa il telefono centrale")   // 4.31: as reconcileQuantity
         operations.requestCount(requireWarehouse(),itemId,counted,reason,managerActor())
     }
     fun decideCycleCount(id:Long,approve:Boolean) = execute {
+        // 4.31: approving rewrites the stock, so only where reconcileQuantity is allowed.
+        if(approve) requireDepartment(listOf(requireNotNull(ui.stockCounts.firstOrNull{it.id==id}){"Conteggio non disponibile"}.itemId),"la rettifica la fa il telefono centrale")
         operations.finishCount(requireWarehouse(),id,approve,managerActor())
     }
     fun requestTransfer(itemId:Long,targetWarehouseId:Long,quantity:Double) = execute {
@@ -845,7 +862,11 @@ class StockViewModel(app: Application): AndroidViewModel(app) {
         require(ui.warehouse?.id==transfer.fromId || ui.warehouse?.id==transfer.toId){"Magazzino non autorizzato"}
         if(action=="SHIP")require(ui.warehouse?.id==transfer.fromId){"Seleziona il magazzino di origine"}
         if(action=="RECEIVE")require(ui.warehouse?.id==transfer.toId){"Seleziona il magazzino di destinazione"}
-        operations.progressTransfer(id,managerActor(),action)
+        require(!pickOnly){"Su questo telefono (solo prelievo) i trasferimenti li gestisce il telefono centrale"}   // 4.31: as transferToSite
+        val t=ui.team
+        // 4.31: as transferToSite, a satellite never creates the article at the destination (offline collisions on the central).
+        val satellite=t.role==TeamRole.SATELLITE && (t.covers(transfer.fromId) || t.covers(transfer.toId))
+        operations.progressTransfer(id,managerActor(),action,createMissing=!satellite)
     }
     fun createWorkOrder(machine:String,description:String,itemId:Long?,quantity:Double,
                         assetId:Long?=null,laborHours:Double=0.0,hourlyRate:Double?=null) = execute {
@@ -863,8 +884,11 @@ class StockViewModel(app: Application): AndroidViewModel(app) {
     fun duplicatePlacement(id:Long) = executeMap {
         requireMapEditable()
         val src=requireNotNull(ui.placements.firstOrNull{it.id==id}){"Struttura non trovata"}
-        val e=PlanGeometry.extents(src)
-        MapEdit.Created(listOf(db.duplicatePlacement(id,src.x+e.x*2+.3f,src.y)))
+        val wh=requireNotNull(ui.warehouse){"Seleziona un magazzino"}
+        val spot=requireNotNull(DuplicateSpot.find(src,ui.placements,wh.mapWidth,wh.mapHeight)) {
+            "Nessuno spazio libero accanto a ${src.label.ifBlank{src.kind}}: sposta qualcosa o allarga la pianta"
+        }
+        MapEdit.Created(listOf(db.duplicatePlacement(id,spot.x,spot.y)))
     }
     fun createPlacementRow(id:Long,count:Int,gap:Float,vertical:Boolean) = executeMap {
         requireMapEditable()
@@ -1137,7 +1161,11 @@ class StockViewModel(app: Application): AndroidViewModel(app) {
     }
     // Each new ViewModel opens its own StockDb: close this one or connections pile up on the same file.
     override fun onCleared() { link.stop();super.onCleared() }   // 4.25: the shared archive stays open
-    fun dismissTeamConflicts() = execute { team.dismissConflicts() }
+    /** 4.31: only the conflicts the user has seen; the hold on deletions after a central restore goes only with its own conflict. */
+    fun dismissTeamConflicts(ids: Collection<Long>? = null) = execute { team.dismissConflicts(ids) }
+    /** 4.31: a profile restored from a backup waits for a new PIN (see [BackupArchive.pinPending]). */
+    fun profileNeedsNewPin(profileId:Long):Boolean = runCatching { BackupArchive(getApplication(),db).pinPending(profileId) }.getOrDefault(false)
+    fun resetTeamPeerKey(letter:String) = execute { team.resetPeerKey(letter) }
     /** 4.11: the team password is device-sealed; after restoring a backup on a new phone it is typed again. */
     fun restoreTeamPassword(password:String) = execute { team.restorePassword(password) }
     /** Central: departments of a satellite letter (empty = all categories). */
@@ -1216,5 +1244,23 @@ class StockViewModel(app: Application): AndroidViewModel(app) {
         }
         pendingProfileId=null;pendingWarehouseId=null
         reload(error)
+    }
+}
+
+/**
+ * 4.31: where a copy of [src] goes: right, left, below, above, each clamped into the room. The clamp could put
+ * the copy back on the original (shelf against the wall), so the first spot free of other structures wins; null = none.
+ */
+internal object DuplicateSpot {
+    fun find(src:Placement,others:List<Placement>,roomWidth:Float,roomHeight:Float):PointMetres? {
+        val e=PlanGeometry.extents(src)
+        val dx=e.x*2+.3f; val dy=e.y*2+.3f
+        return listOf(src.x+dx to src.y,src.x-dx to src.y,src.x to src.y+dy,src.x to src.y-dy).map { (x,y) ->
+            PlanGeometry.boundedPlacementCenter(x,y,src.width,src.depth,src.rotation,roomWidth,roomHeight)
+        }.firstOrNull { c ->
+            val copy=src.copy(id=-1L,x=c.x,y=c.y)
+            // Doors and corridors are never "collisions", but a copy must still not sit on its original.
+            !PlanGeometry.overlaps(copy,src) && PlanGeometry.collisions(copy,others).isEmpty()
+        }
     }
 }

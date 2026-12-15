@@ -127,7 +127,10 @@ import java.time.Instant
             },enabled=valid&&!ui.busy){Text("Registra")}},
             dismissButton={TextButton(onClick={dialog=null}){Text("Annulla")}})
     }
-    consumingLot?.let{lot->
+    consumingLot?.let{stale->
+        // 4.31: the limit comes from the live lot (a sync may have changed it); gone lot = close the dialog.
+        val lot=ui.stockLots.firstOrNull{it.id==stale.id}
+        if(lot==null){ SideEffect{consumingLot=null}; return@let }
         var amountInput by remember(lot.id){mutableStateOf("")}
         val qty=amountInput.replace(',','.').trim().toDoubleOrNull()
         AlertDialog(onDismissRequest={consumingLot=null},

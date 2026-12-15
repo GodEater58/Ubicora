@@ -40,7 +40,8 @@ export function upgrade(s){
 export function nextLabel(label){const t=String(label).trim();let m=t.match(/^(.*?)([0-9]+)$/);if(m)return m[1]+String(BigInt(m[2])+1n).padStart(m[2].length,'0');
  m=t.match(/^(.*?[^A-Za-z])?([A-Ya-y])$/);if(m)return (m[1]??'')+String.fromCharCode(m[2].charCodeAt(0)+1);return t+' 2';}
 const placementByName=(s,wid,location)=>{const m=s.placements.filter(p=>p.warehouseId===wid&&p.name===String(location??'').trim());return m.length===1?m[0].id:null;};
-export const number=(v,min=0)=>{const n=Number(String(v).replace(',','.'));if(String(v).trim()===''||!Number.isFinite(n)||n<min||n>1e12)throw Error('Inserisci un numero valido');return n;};
+// 4.31: plain decimals only (no hex, exponent or Infinity); real numbers from a backup skip the text check.
+export const number=(v,min=0)=>{const n=Number(String(v).replace(',','.'));if(typeof v!=='number'&&!/^\s*[+-]?(\d+([.,]\d*)?|[.,]\d+)\s*$/.test(String(v))||!Number.isFinite(n)||n<min||n>1e12)throw Error('Inserisci un numero valido');return n;};
 export const optional=v=>String(v??'').trim()===''?null:number(v);
 export const reserved=(s,id)=>s.reservations.filter(r=>r.itemId===id&&r.status==='ACTIVE').reduce((a,r)=>a+r.quantity,0);
 export const available=(s,i)=>i.quantity-reserved(s,i.id);
@@ -66,7 +67,8 @@ export function validate(s){
   if(!warehouses.has(i.warehouseId))throw Error('Magazzino non valido');if(!storedText(i.name,180).trim())throw Error('Nome articolo mancante');name(storedText(i.sku,100));name(storedText(i.unit,24));storedText(i.category,100);storedText(i.location,160);storedText(i.note,3000);storedText(i.supplier,160);
   storedNumber(i.quantity);storedNumber(i.minimum);if(i.cost!==null)storedNumber(i.cost);deliveryDays(i.leadDays);
   for(const [k,max] of [['shelfLevel',20],['shelfSlot',50]])if(i[k]!==undefined&&i[k]!==null&&(!Number.isInteger(i[k])||i[k]<1||i[k]>max))throw Error('Ripiano o posizione non validi');
-  const k=i.warehouseId+'|'+i.sku.trim().toLowerCase();if(skus.has(k))throw Error('Codice articolo già presente');skus.add(k);if(i.quantity-(reservedTotals.get(i.id)??0)<-1e-7)throw Error('Le prenotazioni superano la giacenza');
+  // 4.31: case-sensitive like Android (UNIQUE(warehouse_id,sku)): 'abc-1' and 'ABC-1' are two articles.
+  const k=i.warehouseId+'|'+i.sku.trim();if(skus.has(k))throw Error('Codice articolo già presente');skus.add(k);if(i.quantity-(reservedTotals.get(i.id)??0)<-1e-7)throw Error('Le prenotazioni superano la giacenza');
  }
  for(const r of [...s.movements,...s.orders,...s.reservations])if(!itemIds.has(r.itemId))throw Error('Articolo non valido');
  for(const r of [...s.works,...s.placements]){if(!warehouses.has(r.warehouseId))throw Error('Magazzino non valido');if(r.itemId&&itemIds.get(r.itemId)?.warehouseId!==r.warehouseId)throw Error('Articolo di un’altra sede');}
@@ -207,12 +209,16 @@ async function teamKey(password,salt){
  return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:TEAM_ROUNDS,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
 }
 const teamFrame=(prefix,seq,length)=>({name:'AES-GCM',iv:joinBytes([prefix,be32(seq)]),additionalData:joinBytes([TEAM_SIGNATURE,be32(seq),be32(length)]),tagLength:128});
-async function gzip(bytes,inflate){
+// 4.31: inflating is read chunk by chunk and stops at `limit` bytes, so a crafted file cannot freeze the tab.
+const TEAM_MAX_JSON=256*1024*1024;
+async function gzip(bytes,inflate,limit=TEAM_MAX_JSON){
  const stream=new Blob([bytes]).stream().pipeThrough(inflate?new DecompressionStream('gzip'):new CompressionStream('gzip'));
- return new Uint8Array(await new Response(stream).arrayBuffer());
+ const reader=stream.getReader(),parts=[];let size=0;
+ for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>limit){await reader.cancel();throw Error('File troppo grande dopo la decompressione');}parts.push(value);}
+ return joinBytes(parts);
 }
 /** Decrypts a team file and returns its JSON. Wrong password and damaged files give the same message, as on the phone. */
-export async function teamDecrypt(bytes,password){
+export async function teamDecrypt(bytes,password,maxJson=TEAM_MAX_JSON){
  bytes=bytes instanceof Uint8Array?bytes:new Uint8Array(bytes);
  if(bytes.length<32||TEAM_SIGNATURE.some((b,i)=>bytes[i]!==b))throw Error('Questo non è un file di sincronizzazione di Ubicora');
  const key=await teamKey(password,bytes.slice(8,24)),prefix=bytes.slice(24,32),plain=[];let o=32,seq=0,total=0;
@@ -225,8 +231,8 @@ export async function teamDecrypt(bytes,password){
    if(length===0){if(o!==bytes.length)throw Error('coda');break;}
    total+=block.length;if(total>64*1024*1024)throw Error('grande');plain.push(block);
   }
-  return JSON.parse(new TextDecoder().decode(await gzip(joinBytes(plain),true)));
- }catch(e){throw Error('File non valido o password della squadra errata');}
+  return JSON.parse(new TextDecoder().decode(await gzip(joinBytes(plain),true,maxJson)));
+ }catch(e){if(/troppo grande dopo/.test(e.message))throw e;throw Error('File non valido o password della squadra errata');}
 }
 /** Writes a team file (used by the tests and by the phone-compatibility fixture). */
 export async function teamEncrypt(json,password,random=n=>crypto.getRandomValues(new Uint8Array(n))){

@@ -109,19 +109,27 @@ import androidx.lifecycle.withResumed
         // 4.19.3: the PIN field is ready to type (keyboard open) and "Fatto" on the keyboard signs in.
         val pinFocus=remember{androidx.compose.ui.focus.FocusRequester()}
         LaunchedEffect(p.id) { kotlinx.coroutines.delay(150); runCatching{pinFocus.requestFocus()} }
-        AlertDialog(onDismissRequest={picked=null},title={Text("Accedi a ${p.name}")},text={
+        // 4.31: a profile restored from a backup has no PIN yet: the PIN typed here becomes its new one, typed twice.
+        val newPin=remember(p.id){model.profileNeedsNewPin(p.id)}
+        var again by remember(p.id){mutableStateOf("")}
+        val ready=pin.isNotEmpty() && !model.ui.busy && (!newPin || (pin.length>=4 && pin==again))
+        AlertDialog(onDismissRequest={picked=null},title={Text(if(newPin) "Nuovo PIN per ${p.name}" else "Accedi a ${p.name}")},text={
           Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            if(newPin) Text("Profilo ripristinato da un backup: il backup non contiene il PIN. Scegline uno nuovo (da 4 a 8 cifre).",fontSize=12.sp,color=Amber)
             fingerprintNote?.let { Text(it,fontSize=12.sp,color=Amber) }
             OutlinedTextField(pin,onValueChange={pin=it.filter(Char::isDigit).take(8)},label={Text("PIN")},singleLine=true,
                 keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.NumberPassword,
                     imeAction=androidx.compose.ui.text.input.ImeAction.Done),
                 // 4.21.2: while another operation ends the PIN is kept: it used to be dropped without a word.
-                keyboardActions=androidx.compose.foundation.text.KeyboardActions(onDone={ if(pin.isNotEmpty() && !model.ui.busy) { model.unlock(p,pin);picked=null } }),
+                keyboardActions=androidx.compose.foundation.text.KeyboardActions(onDone={ if(ready) { model.unlock(p,pin);picked=null } }),
                 visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation(),
                 modifier=Modifier.fillMaxWidth().focusRequester(pinFocus))
+            if(newPin) OutlinedTextField(again,onValueChange={again=it.filter(Char::isDigit).take(8)},label={Text("Ripeti il PIN")},singleLine=true,
+                keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.NumberPassword),
+                visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
           }
         },
-            confirmButton={TextButton(onClick={model.unlock(p,pin);picked=null},enabled=pin.isNotEmpty() && !model.ui.busy){Text("Accedi")}},
+            confirmButton={TextButton(onClick={model.unlock(p,pin);picked=null},enabled=ready){Text(if(newPin) "Imposta e accedi" else "Accedi")}},
             dismissButton={TextButton(onClick={picked=null}){Text("Annulla")}})
     }
 }

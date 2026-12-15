@@ -46,6 +46,16 @@ object EnterpriseSyncProtocol {
     }
 }
 
+/** 4.31: permanent rejection (4xx except 408/429): resending the same batch never helps.
+ * [failedEventId] is the event the server blamed (header X-Failed-Event-Id), if any: the caller
+ * should park only that event and keep sending the others.
+ */
+class EnterpriseSyncRejectedException(message:String,val status:Int,val failedEventId:String?):Exception(message)
+
+object EnterpriseHttp {
+    fun isPermanent(status:Int)=status in 400..499 && status!=408 && status!=429
+}
+
 /** HTTPS client adapter only. No endpoint is configured in the app yet.
  * Caller owns auth token in memory, invokes this on IO dispatcher, then acknowledges
  * only IDs explicitly returned by the authenticated server.
@@ -68,7 +78,22 @@ class EnterpriseServerClient {
         conn.doOutput=true
         return try {
             conn.outputStream.use{it.write(body)}
-            require(conn.responseCode==200){"Server non ha confermato la sincronizzazione (HTTP ${conn.responseCode})"}
+            val status=conn.responseCode
+            if(status!=200){
+                if(EnterpriseHttp.isPermanent(status)){
+                    val failed=conn.getHeaderField("X-Failed-Event-Id")
+                        ?.takeIf{id->events.any{it.id==id}}
+                    val detail=runCatching{
+                        JSONObject(conn.errorStream?.use{it.readBytes().take(64*1024).toByteArray()}
+                            ?.toString(Charsets.UTF_8)?:"").optString("detail")
+                    }.getOrDefault("").take(200)
+                    throw EnterpriseSyncRejectedException(
+                        "Il server ha rifiutato i dati (HTTP $status)"+(if(detail.isNotBlank())": $detail" else ""),
+                        status,failed)
+                }
+                // 5xx, 408, 429: temporary, the caller retries later with the same events.
+                throw java.io.IOException("Server non disponibile (HTTP $status), riprova più tardi")
+            }
             val response=ByteArrayOutputStream()
             conn.inputStream.use { input ->
                 val block=ByteArray(4096)

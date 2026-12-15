@@ -97,11 +97,16 @@ object TodayTasks {
     if (askLoanDays) LoanDaysDialog(loanDays) { askLoanDays = false }
     var pickSite by remember { mutableStateOf(false) }
     if (pickSite) SiteSheet(model) { pickSite = false }
-    val today = remember { SimpleDateFormat("EEEE d MMMM", Locale.ITALY).format(Date()).uppercase(Locale.ITALY) }
-    val withdrawnToday = remember(u.movements) {
-        val midnight = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
-        u.movements.count { it.delta < 0 && it.createdAt >= midnight }
+    // 4.31: the day ticks at midnight, so the date and "prelievi di oggi" do not stay on yesterday.
+    fun dayStart(at: Long) = Calendar.getInstance().apply { timeInMillis = at; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
+    var midnight by remember { mutableStateOf(dayStart(System.currentTimeMillis()).timeInMillis) }
+    LaunchedEffect(midnight) {
+        val next = dayStart(midnight).apply { add(Calendar.DAY_OF_MONTH, 1) }.timeInMillis
+        kotlinx.coroutines.delay((next - System.currentTimeMillis()).coerceAtLeast(1000L))
+        midnight = dayStart(System.currentTimeMillis()).timeInMillis
     }
+    val today = remember(midnight) { SimpleDateFormat("EEEE d MMMM", Locale.ITALY).format(Date(midnight)).uppercase(Locale.ITALY) }
+    val withdrawnToday = remember(u.movements, midnight) { u.movements.count { it.delta < 0 && it.createdAt >= midnight } }
     val lent = u.loans.size + teamLoans.size
     val teamState = team?.let { teamStatus(it) }
     // Static blobs (no animation, battery) behind the list; only on the dark theme, where the glass has something to frost.

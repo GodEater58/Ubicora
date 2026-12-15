@@ -757,6 +757,8 @@ class TeamSyncTest {
             BackupArchive(c, satellite).export(android.net.Uri.fromFile(file), "password-di-test")
             BackupArchive(c, other).restore(android.net.Uri.fromFile(file), "password-di-test")   // the new phone
         } finally { file.delete() }
+        // 4.31: without the Keystore (tests) the team password is not in the backup: typed again, as on a new phone.
+        TeamSync(other).restorePassword(pw)
         val restoredWh = TeamSync(other).status().warehouseId!!
         other.movement(other.items(restoredWh).single().id, -2.0, "Prelievo dal telefono nuovo")
         TeamSync(central).importChanges(ByteArrayInputStream(changes(other)))
