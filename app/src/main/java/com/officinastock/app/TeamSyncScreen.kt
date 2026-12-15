@@ -202,7 +202,7 @@ import java.util.Locale
         if (t.conflicts.isNotEmpty()) OutlinedButton(onClick = { showConflicts = true }, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Outlined.WarningAmber, null, tint = Amber); Spacer(Modifier.width(8.dp)); Text("${t.conflicts.size} conflitti da controllare", color = Amber)
         }
-        if (t.role != TeamRole.NONE) TextButton(onClick = { askLeave = true }, enabled = !u.busy) { Text("Scollega questo telefono", color = TextSecondary) }
+        if (t.role != TeamRole.NONE) TextButton(onClick = { askLeave = true }, enabled = !u.busy, contentPadding = PaddingValues(0.dp)) { Text("Scollega questo telefono", color = TextSecondary) }
     }
 
     if (askCentral) AlertDialog(onDismissRequest = { askCentral = false }, title = { Text("Telefono centrale") }, text = {

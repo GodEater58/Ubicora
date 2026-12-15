@@ -106,7 +106,8 @@ import kotlinx.coroutines.launch
             item {Panel(Modifier.fillMaxWidth()) {
                 Text("DATI DIMOSTRATIVI",color=Amber,fontSize=11.sp,letterSpacing=1.sp)
                 Text("${model.ui.demoCount} elementi di esempio in questa sede. La rimozione preserva gli elementi creati da te.",fontSize=12.sp,color=TextSecondary)
-                OutlinedButton(onClick={confirmDemoRefresh=true},modifier=Modifier.fillMaxWidth()) {
+                // The view model refuses the demo while the phone is in a team: do not offer a button that only fails.
+                if(model.ui.team.role==TeamRole.NONE) OutlinedButton(onClick={confirmDemoRefresh=true},modifier=Modifier.fillMaxWidth()) {
                     Icon(Icons.Outlined.Refresh,contentDescription=null)
                     Spacer(Modifier.width(8.dp))
                     Text("Rigenera demo completa (4.1.3)")
@@ -118,7 +119,8 @@ import kotlinx.coroutines.launch
                 Text("DEMO GUIDATA",color=Mint,fontSize=11.sp,letterSpacing=1.sp)
                 // 4.19.3: a secondary button, so it does not look like the main action in an archive with real data.
                 Text("42 articoli di esempio per provare l'app. Restano separati dai tuoi dati e si tolgono con un tocco.",fontSize=12.sp,color=TextSecondary)
-                OutlinedButton(onClick=model::seedDemo,modifier=Modifier.fillMaxWidth()){Text("Carica dati dimostrativi")}
+                if(model.ui.team.role==TeamRole.NONE) OutlinedButton(onClick=model::seedDemo,modifier=Modifier.fillMaxWidth()){Text("Carica dati dimostrativi")}
+                else Text("Non disponibile con il telefono collegato alla squadra.",fontSize=11.sp,color=TextSecondary)
             }}
         }
         item {Panel(Modifier.fillMaxWidth()) {

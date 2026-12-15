@@ -971,7 +971,7 @@ class StockViewModel(app: Application): AndroidViewModel(app) {
     }
     fun importAr(json:String) { if(!ui.busy) clearMapHistory(); execute{requireMapEditable();db.importArScan(requireWarehouse(),json)} }
     // Map history is touched on the main thread only, before the work starts.
-    private fun requireNoSync() = require(ui.team.role==TeamRole.NONE) { "Con la sincronizzazione attiva i dati dimostrativi non sono disponibili" }
+    private fun requireNoSync() = require(ui.team.role==TeamRole.NONE) { "Con il telefono collegato alla squadra i dati dimostrativi non sono disponibili" }
     fun seedDemo() { if(!ui.busy) clearMapHistory(); execute { requireNoSync();db.seedDemo(requireWarehouse()) } }
     /** 4.22: the history older than two years leaves the archive and the backups; quantities do not change. */
     private fun oldMovementsBefore()=System.currentTimeMillis()-730*86_400_000L
