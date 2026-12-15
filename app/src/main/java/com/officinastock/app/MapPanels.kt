@@ -125,6 +125,51 @@ import androidx.compose.ui.unit.sp
     }
 }
 
+/**
+ * 4.30: a structure touched in the 3D view, for reading only: name, what it holds and where.
+ * Touching an article shows its details; nothing here changes stock. "Vista frontale" (or touching the shelf again) opens the front view.
+ */
+@Composable fun Shelf3DPanel(place: Placement, items: List<StockItem>, onFront: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
+    val inside = remember(place.id, items) { items.filter { it.placementId == place.id }.sortedWith(
+        compareByDescending<StockItem> { it.shelfLevel ?: 0 }.thenBy { it.shelfSlot ?: 0 }.thenBy { it.name.lowercase() }) }
+    var open by remember(place.id) { mutableStateOf<Long?>(null) }
+    Surface(color = PanelBg.copy(alpha = .97f), shape = RoundedCornerShape(24.dp), border = BorderStroke(1.dp, Sky.copy(alpha = .45f)), modifier = modifier.fillMaxWidth()) {
+        Column(Modifier.padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(place.label.ifBlank { place.kind }, fontSize = 16.sp, fontFamily = Display, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(listOfNotNull(place.kind, if (place.hasPositions) "${place.levels} ripiani × ${place.slots} posizioni" else null,
+                        if (inside.size == 1) "1 articolo" else "${inside.size} articoli").joinToString(" · "), fontSize = 13.sp, color = TextSecondary)
+                }
+                IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, "Chiudi") }
+            }
+            if (inside.isEmpty()) Text("Vuoto", fontSize = 14.sp, color = TextSecondary)
+            Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(end = 10.dp)) {
+                for (item in inside) {
+                    val expanded = open == item.id
+                    Surface(onClick = { open = if (expanded) null else item.id }, color = Color.Transparent, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Column(Modifier.padding(vertical = 6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(item.name, fontSize = 15.sp, maxLines = if (expanded) 3 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                val where = Locations.code(item.shelfLevel?.takeIf { place.levels > 1 }, item.shelfSlot?.takeIf { place.slots > 1 })
+                                if (where.isNotEmpty()) Text(where, fontSize = 13.sp, color = Sky, modifier = Modifier.padding(horizontal = 8.dp))
+                                Text("${amount(item.quantity)} ${item.unit}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = if (item.lowStock) Amber else TextPrimary)
+                            }
+                            if (expanded) {
+                                Text("${item.sku} · ${item.category}", fontSize = 13.sp, color = TextSecondary)
+                                Text("Scorta minima ${amount(item.minimum)} ${item.unit}", fontSize = 13.sp, color = TextSecondary)
+                                if (place.hasPositions) Text(MapRoute.placeText(place, item), fontSize = 13.sp, color = Sky)
+                                if (item.note.isNotBlank()) Text(item.note, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                }
+            }
+            if (place.holdsStock) TextButton(onClick = onFront, modifier = Modifier.heightIn(min = 48.dp)) { Text("Vista frontale", color = Sky, fontWeight = FontWeight.SemiBold) }
+        }
+    }
+}
+
 /** 4.20: the articles still without a place, from the button on the plan: one touch and the map asks where. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun UnplacedSheet(items: List<StockItem>, onDismiss: () -> Unit, onChoose: (StockItem) -> Unit) {
