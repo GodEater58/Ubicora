@@ -461,12 +461,13 @@ fun Map3DView(
             val textW = labelPaint.measureText(l.text)
             if (!l.always && l.topWidth * 2.2f < textW) continue
             labelPaint.alpha = if (l.always) 255 else 210
-            val box = Rect(l.x - textW / 2f, l.y - lineH - 6f, l.x + textW / 2f, l.y - 6f)
+            // 4.31.3: the name sits on its own top face, not above it, so it never floats over the box behind.
+            val box = Rect(l.x - textW / 2f, l.y - lineH / 2f, l.x + textW / 2f, l.y + lineH / 2f)
             if (placed.any { it.overlaps(box) }) continue
             // 4.29.2: a name whose shelf sits behind a nearer box would float over that box: skip it (the found one always shows).
             if (!l.always && Map3DProjection.hiddenBehind(l.x, l.y, l.solid, solids)) continue
             placed.add(box)
-            drawIntoCanvas { cv -> cv.nativeCanvas.drawText(l.text, l.x, box.bottom - labelPx * .3f, labelPaint) }
+            drawIntoCanvas { cv -> cv.nativeCanvas.drawText(l.text, l.x, l.y + labelPx * .35f, labelPaint) }
         }
     }
 }

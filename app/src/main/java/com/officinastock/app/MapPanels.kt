@@ -159,7 +159,7 @@ import androidx.compose.ui.unit.sp
                                 Text("${item.sku} · ${item.category}", fontSize = 13.sp, color = TextSecondary)
                                 Text("Scorta minima ${amount(item.minimum)} ${item.unit}", fontSize = 13.sp, color = TextSecondary)
                                 if (place.hasPositions) Text(MapRoute.placeText(place, item), fontSize = 13.sp, color = Sky)
-                                if (item.note.isNotBlank()) Text(item.note, fontSize = 13.sp)
+                                if (item.note.isNotBlank()) Text("Note: ${item.note}", fontSize = 13.sp, color = TextSecondary)
                             }
                         }
                     }
