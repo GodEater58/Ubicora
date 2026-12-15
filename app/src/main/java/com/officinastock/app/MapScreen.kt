@@ -492,11 +492,12 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                 else Canvas(Modifier.fillMaxSize().clipToBounds()
                     // 4.33: TalkBack read nothing on the plan: one summary of what is on it and of what is being shown.
                     .semantics { contentDescription=buildString {
-                        append("Pianta ${warehouse.name}: ${state.placements.count{it.holdsStock}} strutture")
-                        if(unplaced.isNotEmpty()) append(", ${unplaced.size} articoli senza posto")
+                        val n=state.placements.count{it.holdsStock}
+                        append("Pianta ${warehouse.name}: $n ${if(n==1) "struttura" else "strutture"}")
+                        if(unplaced.isNotEmpty()) append(", ${unplaced.size} ${if(unplaced.size==1) "articolo senza posto" else "articoli senza posto"}")
                         when {
                             found!=null -> append(". ${found.name}: ${foundPlace?.let{MapRoute.placeText(it,found)} ?: "senza posto"}")
-                            searching -> append(". Ricerca: ${results.items.size} articoli, ${results.lit.size} strutture evidenziate")
+                            searching -> append(". Ricerca: ${results.items.size} ${if(results.items.size==1) "articolo" else "articoli"}, ${results.lit.size} ${if(results.lit.size==1) "struttura evidenziata" else "strutture evidenziate"}")
                         }
                     } }
                     .pointerInput(mode,warehouse.id,roomWidth,roomHeight,turned) {
