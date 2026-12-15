@@ -146,6 +146,13 @@ class MapFindTest {
         assertNull(MapLabels.place(edge, 40f, 20f, 6f, listOf(edge, ScreenBox(20f, 0f, 400f, 400f)), 400f, 400f))
     }
 
+    @Test fun shortCodeAndCheckWithoutListsAgreeWithTheListVersion() {
+        assertEquals("A", MapLabels.code("A · Ricambi")); assertEquals("", MapLabels.code("Scaffale 5"))
+        val box = ScreenBox(100f, 100f, 120f, 160f); val neighbour = ScreenBox(124f, 100f, 150f, 160f)
+        assertEquals(MapLabels.place(box, 40f, 20f, 6f, listOf(box, neighbour), 400f, 400f),
+            MapLabels.place(box, 40f, 20f, 6f, 400f, 400f) { b -> !b.intersects(box) && !b.intersects(neighbour) })
+    }
+
     @Test fun middleOfADoorOpeningFollowsItsRotation() {
         val door = Placement(1, 1, "Porta", "ingresso", 5f, 5f, false, 1f, .2f, 0f)
         assertEquals(4.5f, PlanGeometry.passageMid(door).x, .001f); assertEquals(4.6f, PlanGeometry.passageMid(door).y, .001f)

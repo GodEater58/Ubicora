@@ -458,8 +458,10 @@ fun Map3DView(
         }
         for (l in labels.sortedWith(compareBy<Label3d> { !it.always }.thenByDescending { it.depth })) {
             labelPaint.color = if (l.lit) android.graphics.Color.rgb(200, 255, 62) else android.graphics.Color.WHITE
-            val textW = labelPaint.measureText(l.text)
-            if (!l.always && l.topWidth * 2.2f < textW) continue
+            // 4.33: a name too long for its top face shows its short code ("A" of "A · Ricambi") instead of disappearing.
+            val text = if (!l.always && l.topWidth * 2.2f < labelPaint.measureText(l.text)) MapLabels.code(l.text) else l.text
+            val textW = labelPaint.measureText(text)
+            if (text.isEmpty() || (!l.always && l.topWidth * 2.2f < textW)) continue
             labelPaint.alpha = if (l.always) 255 else 210
             // 4.31.3: the name sits on its own top face, not above it, so it never floats over the box behind.
             val box = Rect(l.x - textW / 2f, l.y - lineH / 2f, l.x + textW / 2f, l.y + lineH / 2f)
@@ -467,7 +469,7 @@ fun Map3DView(
             // 4.29.2: a name whose shelf sits behind a nearer box would float over that box: skip it (the found one always shows).
             if (!l.always && Map3DProjection.hiddenBehind(l.x, l.y, l.solid, solids)) continue
             placed.add(box)
-            drawIntoCanvas { cv -> cv.nativeCanvas.drawText(l.text, l.x, l.y + labelPx * .35f, labelPaint) }
+            drawIntoCanvas { cv -> cv.nativeCanvas.drawText(text, l.x, l.y + labelPx * .35f, labelPaint) }
         }
     }
 }

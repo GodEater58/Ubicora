@@ -48,6 +48,8 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -87,9 +89,10 @@ private fun snapTolerance(hookPx: Float, scale: Float, from: PointMetres?, raw: 
 }
 private val DoorBrown = Color(0xFF8B6B4A)
 private val ColumnGrey = Color(0xFF59646E)
-private val Idle = Color(0xFF2A2D32)
+private val Idle = Color(0xFF30353C)
 /** 4.23: every place that holds stock has one colour; colour on the plan means a state (finishing, found), never a kind. */
-private val StockNeutral = Color(0xFF2E3238)
+// 4.33: lighter than 4.23 (was 2E3238, about 1.4:1 on the floor): the blocks read at a glance.
+private val StockNeutral = Color(0xFF3A414A)
 /** The plan canvas is always dark, so its accents keep the dark-theme values even when the app is in the light theme. */
 private val MapAmber = Color(0xFFFFC978)
 private val MapLime = Color(0xFFC8FF3E)
@@ -447,7 +450,8 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                 // Screen-space typography: never shrink text with the map camera.
                 val labelPx=with(density){14.sp.toPx()}
                 val selectedLabelPx=with(density){16.sp.toPx()}
-                val labelHeightPx=with(density){22.dp.toPx()}
+                // 4.33: with large system text the name is taller than 22dp: the box follows the real text, or names overlap.
+                val labelHeightPx=maxOf(with(density){22.dp.toPx()},selectedLabelPx*1.35f)
                 val labelGapPx=with(density){7.dp.toPx()}
                 val badgePx=with(density){12.dp.toPx()}
                 val badgeTextPx=with(density){11.sp.toPx()}
@@ -456,14 +460,17 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                 val wallTapPx=with(density){18.dp.toPx()}
                 // Paints are allocated once per composition, not once per structure per frame.
                 val labelPaint=remember(labelPx){AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                    color=android.graphics.Color.WHITE;typeface=Typeface.create("sans-serif-medium",Typeface.BOLD);textAlign=AndroidPaint.Align.CENTER
+                    color=android.graphics.Color.WHITE;typeface=androidx.core.content.res.ResourcesCompat.getFont(context,R.font.manrope_bold);textAlign=AndroidPaint.Align.CENTER
                     // 4.20: no box behind the names any more: a soft shadow keeps them readable on the floor and the grid.
-                    setShadowLayer(4f,0f,1f,android.graphics.Color.argb(220,7,18,31))
+                    setShadowLayer(4f,0f,1f,android.graphics.Color.argb(220,0,0,0))
                 }}
-                val codePx=with(density){20.sp.toPx()}
+                val codePx=with(density){16.sp.toPx()}   // 4.33: Unbounded is wide: 16sp fills the block like the old 20sp
                 val codePaint=remember(codePx){AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                    textSize=codePx;typeface=Typeface.create("sans-serif",Typeface.BOLD);textAlign=AndroidPaint.Align.CENTER
+                    textSize=codePx;typeface=androidx.core.content.res.ResourcesCompat.getFont(context,R.font.unbounded_semibold);textAlign=AndroidPaint.Align.CENTER
+                    // 4.33: same shadow as the names, so the code stays readable on lime, amber and the heat colours.
+                    setShadowLayer(3f,0f,1f,android.graphics.Color.argb(200,0,0,0))
                 }}
+                val cutNames=remember{HashMap<Triple<String,Float,Float>,String>()}.also { if(it.size>2000) it.clear() }
                 val badgePaint=remember(badgeTextPx){AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
                     color=android.graphics.Color.BLACK;textSize=badgeTextPx;typeface=Typeface.DEFAULT_BOLD;textAlign=AndroidPaint.Align.CENTER
                 }}
@@ -482,7 +489,17 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                 if(view3d) Map3DView(state.placements,walls,roomWidth,roomHeight,lit,walk,motion,Modifier.clipToBounds(),
                     found=found,selectedId=picked3dPlace?.id,
                     onTap={id-> if(id!=null && id==picked3dPlace?.id) model.openShelf(id) else picked3d=id })
-                else Canvas(Modifier.fillMaxSize().clipToBounds().pointerInput(mode,warehouse.id,roomWidth,roomHeight,turned) {
+                else Canvas(Modifier.fillMaxSize().clipToBounds()
+                    // 4.33: TalkBack read nothing on the plan: one summary of what is on it and of what is being shown.
+                    .semantics { contentDescription=buildString {
+                        append("Pianta ${warehouse.name}: ${state.placements.count{it.holdsStock}} strutture")
+                        if(unplaced.isNotEmpty()) append(", ${unplaced.size} articoli senza posto")
+                        when {
+                            found!=null -> append(". ${found.name}: ${foundPlace?.let{MapRoute.placeText(it,found)} ?: "senza posto"}")
+                            searching -> append(". Ricerca: ${results.items.size} articoli, ${results.lit.size} strutture evidenziate")
+                        }
+                    } }
+                    .pointerInput(mode,warehouse.id,roomWidth,roomHeight,turned) {
                     // 4.15: double tap on the empty floor.
                     var lastTapAt=0L
                     var lastTapPos=PointMetres(0f,0f)
@@ -735,7 +752,8 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                                 drawRoundRect(outline,topLeft=box,size=Size(fw,fh),cornerRadius=CornerRadius(5f),
                                     style=Stroke(width=if(selected||f.id in colliding)3f else 1.5f,
                                         pathEffect=if(f.kind=="Corridoio") PathEffect.dashPathEffect(floatArrayOf(10f,7f)) else null))
-                            } else if(f.kind=="Corridoio") drawRoundRect(Color.White.copy(alpha=.25f),topLeft=box,size=Size(fw,fh),cornerRadius=CornerRadius(5f),
+                            } else if(f.holdsStock && !faded) drawRoundRect(Color.White.copy(alpha=.12f),topLeft=box,size=Size(fw,fh),cornerRadius=CornerRadius(5f),style=Stroke(width=1f))
+                            else if(f.kind=="Corridoio") drawRoundRect(Color.White.copy(alpha=.25f),topLeft=box,size=Size(fw,fh),cornerRadius=CornerRadius(5f),
                                 style=Stroke(width=1.2f,pathEffect=PathEffect.dashPathEffect(floatArrayOf(10f,7f))))
                             if(selected)drawRoundRect(MapAmber.copy(alpha=.17f),topLeft=Offset(box.x-6f,box.y-6f),size=Size(fw+12,fh+12),cornerRadius=CornerRadius(10f),style=Stroke(width=1.3f))
                             if(f.id==highlightId) {
@@ -802,9 +820,10 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                             labelPaint.color=when { strong && f.id in lit -> android.graphics.Color.rgb(200,255,62); strong -> android.graphics.Color.rgb(255,201,120); dimming -> android.graphics.Color.rgb(132,151,169); else -> android.graphics.Color.WHITE }
                             val original=f.label.ifBlank { f.kind }
                             val maxTextWidth=(size.width*.45f).coerceAtLeast(24f)
-                            var cut=original.length
-                            while(cut>1 && labelPaint.measureText(if(cut<original.length)original.take(cut)+"…" else original)>maxTextWidth) cut--
-                            val label=if(cut<original.length)original.take(cut)+"…" else original
+                            // 4.33: the cut name is kept between frames (radar, camera flight): measureText per letter was per frame.
+                            val label=cutNames.getOrPut(Triple(original,labelPaint.textSize,maxTextWidth)) {
+                                QrLabels.fit(labelPaint,original,maxTextWidth)
+                            }
                             val count=if(f.id in lit && searching) results.countByPlacement[f.id] ?: 0 else 0
                             val second=if(count>0) "$count ${if(count==1) "articolo" else "articoli"}" else null
                             val textW=maxOf(labelPaint.measureText(label),second?.let{labelPaint.measureText(it)*.85f} ?: 0f)
@@ -812,17 +831,18 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                             // Inside the structure when it is big and square to the screen, else beside it.
                             val square=((f.rotation+camera.turnDegrees)%90f+90f)%90f<.5f
                             val inside=ScreenBox((fp.left+fp.right)/2f-textW/2f,(fp.top+fp.bottom)/2f-textH/2f,(fp.left+fp.right)/2f+textW/2f,(fp.top+fp.bottom)/2f+textH/2f)
-                            val others=solid.filter{it.first!=f.id}.map{it.second}+badgeBoxes+labelBoxes+wallBoxes
+                            // 4.33: free-place checks walk the boxes in place: no lists copied per structure per frame.
+                            fun free(box:ScreenBox,except:Long?,withWalls:Boolean)=solid.none{it.first!=except && it.second.intersects(box)} &&
+                                badgeBoxes.none{it.intersects(box)} && labelBoxes.none{it.intersects(box)} && (!withWalls || wallBoxes.none{it.intersects(box)})
                             val fitsInside=square && !PlacementKinds.isPassage(f.kind) && fp.right-fp.left>textW+12f && fp.bottom-fp.top>textH+6f &&
-                                others.none{it.intersects(inside)}
-                            val taken=solid.map{it.second}+badgeBoxes+labelBoxes
+                                free(inside,f.id,true)
                             // Walls are avoided when there is room; a name is never dropped only because of a wall.
                             val spot=if(fitsInside) inside
-                                else MapLabels.place(fp,textW,textH,labelGapPx,taken+wallBoxes,size.width,size.height)
-                                    ?: MapLabels.place(fp,textW,textH,labelGapPx,taken,size.width,size.height)
+                                else MapLabels.place(fp,textW,textH,labelGapPx,size.width,size.height){free(it,null,true)}
+                                    ?: MapLabels.place(fp,textW,textH,labelGapPx,size.width,size.height){free(it,null,false)}
                                     ?: if(important) MapLabels.place(fp,textW,textH,labelGapPx,emptyList(),size.width,size.height) ?: inside else null
                             // 4.23: the short code ("A" of "A · Ricambi") stays inside the block, so the name beside it is never mistaken.
-                            val code=original.substringBefore(" · ",missingDelimiterValue="").trim()
+                            val code=MapLabels.code(original)
                             val codeW=codePaint.measureText(code)
                             var codeDrawn=false
                             if(!fitsInside && spot!=inside && square && code.length in 1..3 && !PlacementKinds.isPassage(f.kind) &&

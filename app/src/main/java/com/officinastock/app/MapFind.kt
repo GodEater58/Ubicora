@@ -200,6 +200,9 @@ data class ScreenBox(val left: Float, val top: Float, val right: Float, val bott
 }
 
 object MapLabels {
+    /** 4.23/4.33: the short code of a name ("A" of "A · Ricambi"), "" when there is none. One rule for plan, 3D and PDF. */
+    fun code(label: String): String = label.substringBefore(" · ", missingDelimiterValue = "").trim()
+
     /** 4.26: below this zoom a structure with its letter inside shows only the letter. */
     const val NAMES_FROM_ZOOM = 1.6f
     /**
@@ -226,7 +229,11 @@ object MapLabels {
      * structure or another name and always inside the screen. Null = no free place: the name is not drawn.
      */
     fun place(structure: ScreenBox, textW: Float, textH: Float, gap: Float, taken: List<ScreenBox>,
-              width: Float, height: Float): ScreenBox? {
+              width: Float, height: Float): ScreenBox? = place(structure, textW, textH, gap, width, height) { box -> taken.none { it.intersects(box) } }
+
+    /** As [place], with [free] telling whether a box is free: the map checks in place, without building lists per frame. */
+    fun place(structure: ScreenBox, textW: Float, textH: Float, gap: Float, width: Float, height: Float,
+              free: (ScreenBox) -> Boolean): ScreenBox? {
         val midY = (structure.top + structure.bottom) / 2f
         val midX = (structure.left + structure.right) / 2f
         val options = listOf(
@@ -235,7 +242,7 @@ object MapLabels {
             ScreenBox(midX - textW / 2f, structure.bottom + gap, midX + textW / 2f, structure.bottom + gap + textH),
             ScreenBox(midX - textW / 2f, structure.top - gap - textH, midX + textW / 2f, structure.top - gap),
         )
-        return options.firstOrNull { box -> box.inside(width, height) && taken.none { it.intersects(box) } }
+        return options.firstOrNull { box -> box.inside(width, height) && free(box) }
     }
 }
 
