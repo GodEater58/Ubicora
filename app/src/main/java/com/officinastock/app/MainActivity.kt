@@ -247,6 +247,9 @@ class MainActivity: FragmentActivity() {
                     },
                     onDismiss={showArDisclosure=false}
                 )
+                // 4.32: avvio animato D1, solo all'apertura a freddo (non dopo una rotazione o un ripristino).
+                var showSplash by rememberSaveable { mutableStateOf(savedInstanceState==null) }
+                if(showSplash) LaunchSplash(BuildConfig.VERSION_NAME) { showSplash=false }
             }
         }
     }

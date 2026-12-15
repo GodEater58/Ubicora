@@ -37,9 +37,9 @@ fun date(ts:Long):String=SimpleDateFormat("dd MMM · HH:mm",Locale.ITALY).format
 /** Identita visiva Ubicora. Il marchio non modifica i codici QR o il database. */
 @Composable fun UbicoraWordmark(compact:Boolean=false) {
     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-        Surface(color=Color(0xFF143D48),shape=RoundedCornerShape(if(compact)14.dp else 22.dp)) {
+        Surface(color=Color(0xFF0B1B2B),shape=RoundedCornerShape(if(compact)14.dp else 22.dp)) {
             androidx.compose.foundation.Image(
-                painter=painterResource(R.drawable.ic_ubicora_u_selected),
+                painter=painterResource(R.drawable.ic_ubicora_d1_foreground),
                 contentDescription="Simbolo Ubicora",
                 modifier=Modifier.size(if(compact)50.dp else 76.dp))
         }
