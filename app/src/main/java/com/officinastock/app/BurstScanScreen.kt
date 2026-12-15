@@ -81,11 +81,8 @@ import kotlinx.coroutines.delay
     val haptics = LocalHapticFeedback.current
     val item = u.burstItemId?.let { id -> u.items.firstOrNull { it.id == id } }
     val place = item?.placementId?.let { id -> u.placements.firstOrNull { it.id == id } }
-    var granted by remember {
-        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
-    }
-    val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
-    LaunchedEffect(Unit) { if (!granted) askCamera.launch(Manifest.permission.CAMERA) }
+    val camera = rememberCameraAccess(askAtStart = true)
+    val granted = camera.granted
     var torch by remember { mutableStateOf(false) }
     val gate = remember { ScanGate() }
     val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 90) }.getOrNull() }
@@ -119,7 +116,7 @@ import kotlinx.coroutines.delay
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (granted) BurstCamera(torch) { raw ->
             if (gate.accept(raw, SystemClock.elapsedRealtime())) model.handleScannedCode(raw)
-        } else ScanPermissionPrompt(Modifier.align(Alignment.Center)) { askCamera.launch(Manifest.permission.CAMERA) }
+        } else ScanPermissionPrompt(Modifier.align(Alignment.Center), camera)
         // Over the camera the frame keeps the bright lime in both themes (the light-theme green is too dark on video).
         val frame = when (flash) { true -> ScanLime; false -> ScanRed; null -> ScanLime }
         ScanFrame(Modifier.align(Alignment.Center).offset(y = (-90).dp), frame, if (flash == null) 4.dp else 6.dp)
@@ -238,12 +235,16 @@ private val ScanScrim = Color(0xFF0A0B0D).copy(alpha = .6f)
         border = BorderStroke(1.dp, Mint.copy(alpha = .35f)), content = content)
 }
 
-@Composable internal fun ScanPermissionPrompt(modifier: Modifier = Modifier, onAsk: () -> Unit) {
+@Composable internal fun ScanPermissionPrompt(modifier: Modifier = Modifier, camera: CameraAccess) {
     Column(modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Per leggere le etichette serve il permesso della fotocamera.", color = Color.White, textAlign = TextAlign.Center)
-        Button(onClick = onAsk) { Text("Consenti la fotocamera") }
+        Text(cameraPromptText(camera.blocked), color = Color.White, textAlign = TextAlign.Center)
+        Button(onClick = camera.request) { Text(cameraButtonText(camera.blocked)) }
     }
 }
+internal fun cameraPromptText(blocked: Boolean) =
+    if (blocked) "La fotocamera è bloccata per Ubicora. Attivala da Impostazioni › Autorizzazioni › Fotocamera."
+    else "Per leggere le etichette serve il permesso della fotocamera."
+internal fun cameraButtonText(blocked: Boolean) = if (blocked) "Apri impostazioni" else "Consenti la fotocamera"
 
 /** Four lime corners that gently breathe and a Sky laser sweeping up and down; both still when animations are off. */
 // Over live video the scanner keeps bright fixed colours: the light-theme accents are too dark on camera images.
@@ -286,11 +287,8 @@ internal val ScanSky = Color(0xFF64D2FF)
     val check = u.shelfCheck ?: return
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
-    var granted by remember {
-        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
-    }
-    val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
-    LaunchedEffect(Unit) { if (!granted) askCamera.launch(Manifest.permission.CAMERA) }
+    val camera = rememberCameraAccess(askAtStart = true)
+    val granted = camera.granted
     var torch by remember { mutableStateOf(false) }
     val gate = remember { ScanGate() }
     val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 90) }.getOrNull() }
@@ -316,8 +314,8 @@ internal val ScanSky = Color(0xFF64D2FF)
                 if (granted) BurstCamera(torch, multi = true) { raw -> if (gate.accept(raw, SystemClock.elapsedRealtime())) model.handleScannedCode(raw) }
                 else Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Per leggere le etichette serve il permesso della fotocamera.", color = Color.White, textAlign = TextAlign.Center)
-                    Button(onClick = { askCamera.launch(Manifest.permission.CAMERA) }) { Text("Consenti la fotocamera") }
+                    Text(cameraPromptText(camera.blocked), color = Color.White, textAlign = TextAlign.Center)
+                    Button(onClick = camera.request) { Text(cameraButtonText(camera.blocked)) }
                 }
                 val frame = when (flash) { true -> ScanLime; false -> Color(0xFFFFB547); null -> Color.White.copy(alpha = .85f) }
                 Box(Modifier.align(Alignment.Center).size(220.dp).border(if (flash == null) 2.dp else 5.dp, frame, RoundedCornerShape(22.dp)))

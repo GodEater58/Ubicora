@@ -1,6 +1,7 @@
 package com.officinastock.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -41,5 +42,14 @@ class Map3DProjectionTest {
         assertEquals(0f, Map3DProjection.boxHeightM("Porta", 3), 0f)
         assertEquals(2.4f, Map3DProjection.boxHeightM("Scaffale", 10), 0f)
         assertEquals(.9f, Map3DProjection.boxHeightM("Scaffale", 1), 0f)
+    }
+
+    @Test fun aNameBehindANearerBoxIsHiddenButNotByItsOwnBox() {
+        val far = androidx.compose.ui.geometry.Rect(0f, 0f, 100f, 100f) to 1f
+        val near = androidx.compose.ui.geometry.Rect(40f, 40f, 200f, 200f) to 5f
+        val solids = listOf(far, near)
+        assertTrue(Map3DProjection.hiddenBehind(60f, 60f, 0, solids))        // far shelf's name over the near box
+        assertFalse(Map3DProjection.hiddenBehind(20f, 20f, 0, solids))       // clear of it
+        assertFalse(Map3DProjection.hiddenBehind(60f, 60f, 1, solids))       // the near one is never hidden by the far one
     }
 }

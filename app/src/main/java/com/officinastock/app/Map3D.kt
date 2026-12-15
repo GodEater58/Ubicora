@@ -103,6 +103,12 @@ object Map3DProjection {
         camera(roomW, roomH, yawDeg, pitchDeg, zoom, canvasW, canvasH).project(xM, yM, zM)
 
     /** Doors, gates and corridors are flat on the floor (0), columns reach the ceiling, shelves grow with their levels. */
+    /** True when ([x],[y]) falls on the screen outline of a box nearer than box [self] (higher depth = nearer). */
+    fun hiddenBehind(x: Float, y: Float, self: Int, solids: List<Pair<androidx.compose.ui.geometry.Rect, Float>>): Boolean {
+        val own = solids.getOrNull(self)?.second ?: return false
+        return solids.withIndex().any { (i, s) -> i != self && s.second > own && s.first.deflate(4f).contains(androidx.compose.ui.geometry.Offset(x, y)) }
+    }
+
     fun boxHeightM(kind: String, levels: Int): Float = when (kind) {
         "Colonna" -> WALL_HEIGHT_M
         "Corridoio", "Porta", "Cancello" -> 0f
@@ -120,7 +126,7 @@ private val Door3d = Color(0xFF8B6B4A)
 private const val BEAM_M = 4f
 
 private class Layer3d(val depth: Float, val draw: DrawScope.() -> Unit)
-private class Label3d(val text: String, val x: Float, val y: Float, val topWidth: Float, val depth: Float, val lit: Boolean)
+private class Label3d(val text: String, val x: Float, val y: Float, val topWidth: Float, val depth: Float, val lit: Boolean, val solid: Int)
 
 private fun Color.shade(f: Float): Color =
     Color((red * f).coerceIn(0f, 1f), (green * f).coerceIn(0f, 1f), (blue * f).coerceIn(0f, 1f), alpha)
@@ -236,6 +242,7 @@ fun Map3DView(
             }
         }
         // The walk glows on the floor.
+        var entranceBox: Rect? = null
         if (walk != null && walk.size >= 2) {
             val path = Path()
             walk.forEachIndexed { i, pt ->
@@ -257,10 +264,13 @@ fun Map3DView(
             drawCircle(Lime3d, 7f, Offset(last.x, last.y))
             labelPaint.color = android.graphics.Color.WHITE; labelPaint.alpha = 230
             drawIntoCanvas { cv -> cv.nativeCanvas.drawText("Ingresso", first.x, first.y + labelPx * 2f, labelPaint) }
+            val w = labelPaint.measureText("Ingresso")
+            entranceBox = Rect(first.x - w / 2f, first.y + labelPx, first.x + w / 2f, first.y + labelPx * 2.3f)
         }
 
         val layers = ArrayList<Layer3d>()
         val labels = ArrayList<Label3d>()
+        val solids = ArrayList<Pair<Rect, Float>>()   // screen outline and nearest depth of each box, to hide names behind it
         val beams = ArrayList<Triple<Map3DProjection.Point, Map3DProjection.Point, Float>>()
 
         for (wall in walls) {
@@ -303,9 +313,11 @@ fun Map3DView(
                     cam.facing(LOCAL_NORMALS[(i + 3) % 4].first * rc - LOCAL_NORMALS[(i + 3) % 4].second * rs, LOCAL_NORMALS[(i + 3) % 4].first * rs + LOCAL_NORMALS[(i + 3) % 4].second * rc) > 0f)
                     drawLine(Color.White.copy(alpha = (if (lit) .5f else .16f) * tone), Offset(bottom[i].x, bottom[i].y), Offset(top[i].x, top[i].y), strokeWidth = 1f)
             })
+            val all = top + bottom
+            solids.add(Rect(all.minOf { it.x }, all.minOf { it.y }, all.maxOf { it.x }, all.maxOf { it.y }) to bottom.maxOf { it.depth })
             if (p.holdsStock || lit) {
                 val text = p.label.ifBlank { p.kind }
-                labels.add(Label3d(text, centreTop.x, centreTop.y, top.maxOf { it.x } - top.minOf { it.x }, centreTop.depth, lit))
+                labels.add(Label3d(text, centreTop.x, centreTop.y, top.maxOf { it.x } - top.minOf { it.x }, centreTop.depth, lit, solids.lastIndex))
             }
             if (lit) beams.add(Triple(centreTop, cam.project(p.x, p.y, height + BEAM_M), maxOf(minOf(p.width, p.depth) * cam.pxPerMetre * .8f, 14f)))
         }
@@ -326,7 +338,7 @@ fun Map3DView(
         }
 
         // Names above the boxes: only where they fit, nearest first, never over another name.
-        val placed = ArrayList<Rect>()
+        val placed = ArrayList<Rect>(listOfNotNull(entranceBox))
         val lineH = labelPx * 1.3f
         for (l in labels.sortedWith(compareBy<Label3d> { !it.lit }.thenByDescending { it.depth })) {
             labelPaint.color = if (l.lit) android.graphics.Color.rgb(200, 255, 62) else android.graphics.Color.WHITE
@@ -335,6 +347,8 @@ fun Map3DView(
             labelPaint.alpha = if (l.lit) 255 else 210
             val box = Rect(l.x - textW / 2f, l.y - lineH - 6f, l.x + textW / 2f, l.y - 6f)
             if (placed.any { it.overlaps(box) }) continue
+            // 4.29.2: a name whose shelf sits behind a nearer box would float over that box: skip it (the found one always shows).
+            if (!l.lit && Map3DProjection.hiddenBehind(l.x, l.y, l.solid, solids)) continue
             placed.add(box)
             drawIntoCanvas { cv -> cv.nativeCanvas.drawText(l.text, l.x, box.bottom - labelPx * .3f, labelPaint) }
         }

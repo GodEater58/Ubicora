@@ -168,7 +168,7 @@ class StockViewModel(app: Application): AndroidViewModel(app) {
     /** A tag touched with the phone does what a scan of the same label does. */
     fun handleNfcText(text:String?) {
         if(ui.profile==null || ui.sessionLocked || ui.warehouse==null || ui.busy) return
-        if(text==null) ui=ui.copy(message="Tag NFC vuoto o non di Ubicora. Per prepararlo: tieni premuto un articolo › «Scrivi su tag NFC».")
+        if(text==null) ui=ui.copy(message="Tag NFC vuoto o non di Ubicora. Per prepararlo: apri un articolo › «Tag NFC».")
         else handleScannedCode(text)
     }
     // ---- 4.15 shelf check ----
