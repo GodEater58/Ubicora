@@ -146,6 +146,18 @@ class MapFindTest {
         assertNull(MapLabels.place(edge, 40f, 20f, 6f, listOf(edge, ScreenBox(20f, 0f, 400f, 400f)), 400f, 400f))
     }
 
+    @Test fun placeHonoursPreferredSide() {
+        val box = ScreenBox(100f, 100f, 120f, 160f)
+        val toward = MapLabels.place(box, 40f, 20f, 6f, 400f, 400f, Pair(0f, 130f)) { true }!!
+        assertTrue(toward.right < box.left)   // room centre on the left: name goes left
+        assertEquals(MapLabels.place(box, 40f, 20f, 6f, 400f, 400f) { true }!!.left, 126f)   // default: right first
+    }
+
+    @Test fun shortNameIsItsOwnCode() {
+        assertEquals("A", MapLabels.code("A")); assertEquals("AB1", MapLabels.code(" AB1 "))
+        assertEquals("", MapLabels.code("Scaffale")); assertEquals("", MapLabels.code(""))
+    }
+
     @Test fun shortCodeAndCheckWithoutListsAgreeWithTheListVersion() {
         assertEquals("A", MapLabels.code("A · Ricambi")); assertEquals("", MapLabels.code("Scaffale 5"))
         val box = ScreenBox(100f, 100f, 120f, 160f); val neighbour = ScreenBox(124f, 100f, 150f, 160f)

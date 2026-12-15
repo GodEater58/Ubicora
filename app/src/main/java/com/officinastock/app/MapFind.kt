@@ -201,7 +201,8 @@ data class ScreenBox(val left: Float, val top: Float, val right: Float, val bott
 
 object MapLabels {
     /** 4.23/4.33: the short code of a name ("A" of "A · Ricambi"), "" when there is none. One rule for plan, 3D and PDF. */
-    fun code(label: String): String = label.substringBefore(" · ", missingDelimiterValue = "").trim()
+    fun code(label: String): String =
+        if (" · " !in label) label.trim().takeIf { it.length in 1..3 } ?: "" else label.substringBefore(" · ").trim()
 
     /** 4.26: below this zoom a structure with its letter inside shows only the letter. */
     const val NAMES_FROM_ZOOM = 1.6f
@@ -233,7 +234,7 @@ object MapLabels {
 
     /** As [place], with [free] telling whether a box is free: the map checks in place, without building lists per frame. */
     fun place(structure: ScreenBox, textW: Float, textH: Float, gap: Float, width: Float, height: Float,
-              free: (ScreenBox) -> Boolean): ScreenBox? {
+              towardRoom: Pair<Float, Float>? = null, free: (ScreenBox) -> Boolean): ScreenBox? {
         val midY = (structure.top + structure.bottom) / 2f
         val midX = (structure.left + structure.right) / 2f
         val options = listOf(
@@ -242,7 +243,11 @@ object MapLabels {
             ScreenBox(midX - textW / 2f, structure.bottom + gap, midX + textW / 2f, structure.bottom + gap + textH),
             ScreenBox(midX - textW / 2f, structure.top - gap - textH, midX + textW / 2f, structure.top - gap),
         )
-        return options.firstOrNull { box -> box.inside(width, height) && free(box) }
+        // Sides toward the room centre first (dot product of candidate and room directions), so names stay inside the room.
+        val sorted = if (towardRoom == null) options else options.sortedByDescending { b ->
+            ((b.left + b.right) / 2f - midX) * (towardRoom.first - midX) + ((b.top + b.bottom) / 2f - midY) * (towardRoom.second - midY)
+        }
+        return sorted.firstOrNull { box -> box.inside(width, height) && free(box) }
     }
 }
 

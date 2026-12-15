@@ -751,9 +751,18 @@ class StockDb(context: Context, name: String = "officina_stock_native4.db"): SQL
     fun placement(id: Long): Placement? = readableDatabase.rawQuery(
         "SELECT id,warehouse_id,kind,label,x,y,locked,width_m,depth_m,rotation_deg,levels,slots,uid FROM placements WHERE id=?",
         arrayOf(id.toString())).use { if(it.moveToFirst()) it.toPlacement() else null }
+    /** Names of the stock-holding structures of a warehouse (doors, columns... may repeat), except [excludeId]. */
+    private fun takenLabels(warehouseId: Long, excludeId: Long = -1): List<String> =
+        placements(warehouseId).filter { it.holdsStock && it.id!=excludeId }.map { it.label }
+    private fun requireFreeLabel(kind: String, label: String, taken: () -> List<String>) {
+        if(PlacementKinds.holdsStock(kind)) require(taken().none { PlanGeometry.sameLabel(it,label) }) {
+            "Esiste già uno scaffale chiamato «${label.trim()}» in questo magazzino"
+        }
+    }
     fun addPlacement(warehouseId: Long, kind: String, label: String, x: Float, y: Float): Long {
         require(label.trim().isNotEmpty() && label.trim().length<=80) { "Inserisci un nome (massimo 80 caratteri)" }
         require(kind in PlacementKinds.all) { "Tipo di struttura non riconosciuto" }
+        requireFreeLabel(kind,label) { takenLabels(warehouseId) }
         val (mapWidth,mapHeight)=mapBounds(warehouseId)
         val (furnitureWidth,furnitureDepth)=PlanGeometry.defaultSize(kind)
         require(furnitureWidth<=mapWidth && furnitureDepth<=mapHeight) {
@@ -831,6 +840,8 @@ class StockDb(context: Context, name: String = "officina_stock_native4.db"): SQL
     }
     fun renamePlacement(id: Long, label: String) {
         require(label.trim().length in 1..80) { "Nome: da 1 a 80 caratteri" }
+        val cur=requireNotNull(placement(id)) { "Struttura non trovata" }
+        requireFreeLabel(cur.kind,label) { takenLabels(cur.warehouseId,id) }
         require(writableDatabase.update("placements",ContentValues().apply{put("label",label.trim())},
             "id=?",arrayOf(id.toString()))==1) { "Struttura non trovata" }
     }
@@ -860,7 +871,8 @@ class StockDb(context: Context, name: String = "officina_stock_native4.db"): SQL
         val src=requireNotNull(placement(sourceId)) { "Struttura non trovata" }
         val (mapWidth,mapHeight)=mapBounds(src.warehouseId)
         val pos=PlanGeometry.boundedPlacementCenter(x,y,src.width,src.depth,src.rotation,mapWidth,mapHeight)
-        val name=(label ?: PlanGeometry.nextLabel(src.label)).trim().take(80)
+        val name=(label ?: PlanGeometry.nextFreeLabel(src.label,if(src.holdsStock) takenLabels(src.warehouseId) else emptyList())).trim().take(80)
+        if(label!=null) requireFreeLabel(src.kind,name) { takenLabels(src.warehouseId) }
         return writableDatabase.insertOrThrow("placements",null,ContentValues().apply {
             put("warehouse_id",src.warehouseId);put("kind",src.kind);put("label",name)
             put("x",pos.x);put("y",pos.y);put("locked",0)
@@ -881,7 +893,8 @@ class StockDb(context: Context, name: String = "officina_stock_native4.db"): SQL
                 require(PlanGeometry.placementFitsRoom(src.copy(x=c.x,y=c.y),mapWidth,mapHeight)) {
                     "La fila esce dalla pianta: riduci il numero di copie o la distanza."
                 }
-                label=PlanGeometry.nextLabel(label)
+                // Copies already inserted in this transaction are read back from the DB, so they count as taken.
+                label=PlanGeometry.nextFreeLabel(label,if(src.holdsStock) takenLabels(src.warehouseId) else emptyList())
                 duplicatePlacement(sourceId,c.x,c.y,label)
             }
             db.setTransactionSuccessful()

@@ -149,9 +149,10 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
     var orthogonal by remember {mutableStateOf(false)}
     var showLabels by remember {mutableStateOf(true)}
     val savedCamera=remember(warehouse.id){model.mapCamera(warehouse.id)}
-    var zoom by remember(warehouse.id){mutableFloatStateOf(savedCamera.first)}
-    var panX by remember(warehouse.id){mutableFloatStateOf(savedCamera.second)}
-    var panY by remember(warehouse.id){mutableFloatStateOf(savedCamera.third)}
+    val startsWhole=savedCamera.first<1f
+    var zoom by remember(warehouse.id){mutableFloatStateOf(if(startsWhole) 1f else savedCamera.first)}
+    var panX by remember(warehouse.id){mutableFloatStateOf(if(startsWhole) 0f else savedCamera.second)}
+    var panY by remember(warehouse.id){mutableFloatStateOf(if(startsWhole) 0f else savedCamera.third)}
     // 4.27: "animations off" in the system settings means no fly, no rings, no fade.
     val motion=remember { android.provider.Settings.Global.getFloat(context.contentResolver,android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f)>0f }
     var flyJob by remember(warehouse.id){mutableStateOf<kotlinx.coroutines.Job?>(null)}
@@ -539,7 +540,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                             }
                             if(transforming) {
                                 e.changes.forEach{it.consume()}
-                                if(e.changes.none{it.pressed})break
+                                if(e.changes.none{it.pressed}) { if(zoom<1f) flyTo(1f,0f,0f); break }
                                 continue
                             }
                             val change=e.changes.firstOrNull{it.id==down.id}
@@ -578,7 +579,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                             val now=down.uptimeMillis
                             if(now-lastTapAt<320L && PlanGeometry.distance(initial,lastTapPos)<minDrag*4f) {
                                 lastTapAt=0L
-                                if(zoom>=3.2f) { zoom=1f;panX=0f;panY=0f }
+                                if(zoom>1.05f) flyTo(1f,0f,0f)
                                 else {
                                     val current=viewport(size.width.toFloat(),size.height.toFloat(),zoom,panX,panY,34.dp.toPx())
                                     val next=current.transformed(1.8f,initial,PointMetres(0f,0f))
@@ -832,6 +833,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                             // Inside the structure when it is big and square to the screen, else beside it.
                             val square=((f.rotation+camera.turnDegrees)%90f+90f)%90f<.5f
                             val inside=ScreenBox((fp.left+fp.right)/2f-textW/2f,(fp.top+fp.bottom)/2f-textH/2f,(fp.left+fp.right)/2f+textW/2f,(fp.top+fp.bottom)/2f+textH/2f)
+                            val rc=camera.toScreen(PointMetres(roomWidth/2f,roomHeight/2f));val roomCentre=Pair(rc.x,rc.y)
                             // 4.33: free-place checks walk the boxes in place: no lists copied per structure per frame.
                             fun free(box:ScreenBox,except:Long?,withWalls:Boolean)=solid.none{it.first!=except && it.second.intersects(box)} &&
                                 badgeBoxes.none{it.intersects(box)} && labelBoxes.none{it.intersects(box)} && (!withWalls || wallBoxes.none{it.intersects(box)})
@@ -839,8 +841,8 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                                 free(inside,f.id,true)
                             // Walls are avoided when there is room; a name is never dropped only because of a wall.
                             val spot=if(fitsInside) inside
-                                else MapLabels.place(fp,textW,textH,labelGapPx,size.width,size.height){free(it,null,true)}
-                                    ?: MapLabels.place(fp,textW,textH,labelGapPx,size.width,size.height){free(it,null,false)}
+                                else MapLabels.place(fp,textW,textH,labelGapPx,size.width,size.height,roomCentre){free(it,null,true)}
+                                    ?: MapLabels.place(fp,textW,textH,labelGapPx,size.width,size.height,roomCentre){free(it,null,false)}
                                     ?: if(important) MapLabels.place(fp,textW,textH,labelGapPx,emptyList(),size.width,size.height) ?: inside else null
                             // 4.23: the short code ("A" of "A · Ricambi") stays inside the block, so the name beside it is never mistaken.
                             val code=MapLabels.code(original)
@@ -860,7 +862,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                             }
                             // 4.26: at rest the letter inside the block is enough; the name beside it (which could look like the
                             // neighbour's) comes zooming in, or when the structure is searched, selected or on the way.
-                            if(spot==null || (codeDrawn && !important && zoom<MapLabels.NAMES_FROM_ZOOM)) continue
+                            if(spot==null || (codeDrawn && !important && (code==original.trim() || zoom<MapLabels.NAMES_FROM_ZOOM))) continue
                             labelBoxes.add(spot)
                             drawIntoCanvas { cv ->
                                 val x=(spot.left+spot.right)/2f
@@ -967,7 +969,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                     }
                     if(editing) {
                         SmallFloatingControl(Icons.Outlined.Add,"Zoom +",onClick={zoom=(zoom*1.25f).coerceAtMost(4f)})
-                        SmallFloatingControl(Icons.Outlined.Remove,"Zoom -",onClick={zoom=(zoom/1.25f).coerceAtLeast(.7f)})
+                        SmallFloatingControl(Icons.Outlined.Remove,"Zoom -",onClick={zoom=(zoom/1.25f).coerceAtLeast(1f)})
                     }
                     Surface(shape=RoundedCornerShape(24.dp),color=PanelBg.copy(alpha=.97f),border=BorderStroke(1.dp,Hairline.copy(alpha=.12f))) {
                         IconButton(onClick={zoom=1f;panX=0f;panY=0f},modifier=Modifier.size(48.dp)) {Icon(Icons.Outlined.CenterFocusStrong,"Inquadra tutta la pianta")}
@@ -1064,12 +1066,12 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
     if(showDimensions)MapDimensionDialog(warehouse.mapWidth,warehouse.mapHeight,onClose={showDimensions=false}) {w,h->
         model.resizeMap(w,h);showDimensions=false;zoom=1f;panX=0f;panY=0f
     }
-    if(showNewObject)CreatePlacementDialog({showNewObject=false}){kind,label->
+    if(showNewObject)CreatePlacementDialog(state.placements,{showNewObject=false}){kind,label->
         val at=viewCentre()
         model.addPlacement(kind,label,at.x,at.y);showNewObject=false
     }
     showRowFor?.let { id -> state.placements.firstOrNull{it.id==id}?.let { p ->
-        PlacementRowDialog(p,onClose={showRowFor=null}) { count,gap,vertical -> model.createPlacementRow(p.id,count,gap,vertical);showRowFor=null }
+        PlacementRowDialog(p,state.placements,onClose={showRowFor=null}) { count,gap,vertical -> model.createPlacementRow(p.id,count,gap,vertical);showRowFor=null }
     } }
     wallLengthFor?.let { id -> state.walls.firstOrNull{it.id==id}?.let { wall ->
         WallLengthDialog(wall,onClose={wallLengthFor=null}) { length -> model.setWallLength(wall.id,length);wallLengthFor=null }
@@ -1088,7 +1090,7 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
     qrFor?.let { id -> state.placements.firstOrNull{it.id==id}?.let { p -> PlacementQrDialog(p,state.items,onDismiss={qrFor=null}) } }
     detailsId?.let { id ->
         state.placements.firstOrNull{it.id==id}?.let { f ->
-            PlacementDetailDialog(f,state.items,model,onQr={qrFor=f.id},onDismiss={detailsId=null})
+            PlacementDetailDialog(f,state.items,model,onQr={qrFor=f.id},onDismiss={detailsId=null},placements=state.placements)
         }
     }
 }
