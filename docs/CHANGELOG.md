@@ -4,6 +4,7 @@ Dalla più recente. Ogni voce rimanda alle note complete.
 
 | Versione | Novità principali |
 |---|---|
+| [4.31.2](CHANGELOG_4_31_2.md) | vista 3D: il pulsante «articoli senza posto» non copre più il riquadro dello scaffale. |
 | [4.31.1](CHANGELOG_4_31_1.md) | Squadra: pulsanti demo nascosti con il telefono collegato, messaggio corretto, «Scollega questo telefono» allineato. |
 | [4.31.0](CHANGELOG_4_31_0.md) | correzioni dell'audit completo: sicurezza, permessi, dati, sincronizzazione, interfaccia, mappa, server e PC. |
 | [4.30.0](CHANGELOG_4_30_0.md) | vista 3D interattiva: tocco sugli scaffali, contenuto in consultazione, ripiano esatto acceso; 7 correzioni. |
