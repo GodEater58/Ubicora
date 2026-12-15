@@ -35,11 +35,8 @@ import androidx.core.content.ContextCompat
     val u = model.ui
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
-    var granted by remember {
-        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
-    }
-    val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
-    LaunchedEffect(Unit) { if (!granted) askCamera.launch(Manifest.permission.CAMERA) }
+    val camera = rememberCameraAccess(askAtStart = true)
+    val granted = camera.granted
     var torch by remember { mutableStateOf(false) }
     var done by remember { mutableStateOf(false) }
     val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 90) }.getOrNull() }
@@ -56,7 +53,7 @@ import androidx.core.content.ContextCompat
                 onClose()
                 model.handleScannedCode(raw)
             }
-        } else ScanPermissionPrompt(Modifier.align(Alignment.Center)) { askCamera.launch(Manifest.permission.CAMERA) }
+        } else ScanPermissionPrompt(Modifier.align(Alignment.Center), camera)
         ScanFrame(Modifier.align(Alignment.Center).offset(y = (-60).dp))
         Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

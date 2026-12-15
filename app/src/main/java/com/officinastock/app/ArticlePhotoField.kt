@@ -84,9 +84,9 @@ fun ArticlePhotoField(
             Toast.makeText(context,"Fotocamera non disponibile",Toast.LENGTH_LONG).show()
         }
     }
-    val cameraPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    val camera=rememberCameraAccess(askAtStart=false) { granted ->
         if(granted) launchCamera()
-        else Toast.makeText(context,"Permesso fotocamera non concesso",Toast.LENGTH_SHORT).show()
+        else Toast.makeText(context,cameraPromptText(cameraRefusedForGood(context)).replace("leggere le etichette","scattare la foto"),Toast.LENGTH_LONG).show()
     }
     if(framedCamera) ArticleCameraDialog(
         onCaptured={ uri -> framedCamera=false; stage(uri.toString()) },
@@ -113,9 +113,7 @@ fun ArticlePhotoField(
         }
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
             OutlinedButton(onClick={
-                if(ContextCompat.checkSelfPermission(context,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)
-                    launchCamera()
-                else cameraPermission.launch(Manifest.permission.CAMERA)
+                if(camera.granted) launchCamera() else camera.request()
             },enabled=!busy,modifier=Modifier.weight(1f)) {
                 Icon(Icons.Outlined.CameraAlt,null,modifier=Modifier.size(17.dp))
                 Spacer(Modifier.width(4.dp))

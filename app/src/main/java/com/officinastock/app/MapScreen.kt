@@ -209,7 +209,11 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
     val results=remember(query,state.items,state.placements){MapSearch.results(query,state.items,state.placements)}
     val found=state.items.firstOrNull{it.id==foundItemId}
     val foundPlace=found?.placementId?.let{id->state.placements.firstOrNull{it.id==id}}
-    val walk=remember(foundPlace,state.placements,state.walls,roomWidth,roomHeight){foundPlace?.let{MapRoute.walk(state.placements,it,state.walls,roomWidth,roomHeight)}}
+    // 4.29.2: the A* on a 20 cm grid runs off the main thread: on a big floor it froze the map for a moment.
+    val walk=produceState<MapWalk?>(null,foundPlace,state.placements,state.walls,roomWidth,roomHeight){
+        if(value?.to?.id!=foundPlace?.id) value=null   // never the way to the previous article while the new one is worked out
+        value=foundPlace?.let{p->kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){MapRoute.walk(state.placements,p,state.walls,roomWidth,roomHeight)}}
+    }.value
     val searching=query.isNotBlank() && found==null
     val lit:Set<Long> = when { found!=null -> setOfNotNull(foundPlace?.id); searching -> results.lit; else -> emptySet() }
     val dimming=lit.isNotEmpty()
