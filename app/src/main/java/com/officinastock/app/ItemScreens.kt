@@ -387,6 +387,13 @@ private fun EditItemDetailsDialog(
                 ItemListRow(Icons.Outlined.Edit,Mint,"Modifica scheda","nome, categoria, scorta minima"){editDetails=true}
                 HorizontalDivider(color=GlassEdge)
                 ItemListRow(Icons.Outlined.QrCode2,Sky,"Etichetta QR","visualizza o stampa"){showQrLabel=true}
+                // 4.29.2: the NFC tag from the card too, not only from the long press on the list.
+                val context=androidx.compose.ui.platform.LocalContext.current
+                val hasNfc=remember{runCatching{android.nfc.NfcAdapter.getDefaultAdapter(context)!=null}.getOrDefault(false)}
+                if(hasNfc) {
+                    HorizontalDivider(color=GlassEdge)
+                    ItemListRow(Icons.Outlined.Nfc,Sky,"Tag NFC","scrivi l'articolo su un tag"){model.requestNfcWrite(item.id)}
+                }
                 HorizontalDivider(color=GlassEdge)
                 ItemListRow(Icons.Outlined.Analytics,Amber,"Costo e fornitore","tempi di riordino"){editPurchase=true}
                 if(model.canDeleteItems) {
