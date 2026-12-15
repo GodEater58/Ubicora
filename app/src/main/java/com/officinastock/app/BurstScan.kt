@@ -7,8 +7,9 @@ data class ScanSignal(val ok: Boolean, val token: Long)
 object BurstQty {
     /** Less than one unit left (e.g. 0.5 kg): offer exactly what is there. */
     fun initial(available: Double): Double = if (available > 0.0 && available < 1.0) available else 1.0
-    fun more(current: Double, available: Double): Double = if (current + 1 <= available) current + 1 else current
-    fun less(current: Double): Double = if (current > 1.0) (current - 1).coerceAtLeast(1.0) else current
+    /** 4.31: the last step reaches exactly what is left (2.5 available: 1, 2, 2.5). */
+    fun more(current: Double, available: Double): Double = if (current + 1 <= available) current + 1 else if (current < available) available else current
+    fun less(current: Double): Double = if (current > 1.0) (current - 1).coerceAtLeast(1.0) else current   // 4.31: from 2.5 it goes to 1.5, then 1
 }
 
 /**

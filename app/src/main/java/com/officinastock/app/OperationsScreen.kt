@@ -248,7 +248,10 @@ private fun statusLabel(status:String)=when(status) {
         NewOperationDialog(kind,model,preselectedItemId=if(kind=="purchase") purchaseItemId else null,
             onClose={create=null;purchaseItemId=null})
     }
-    receivingOrder?.let { order ->
+    receivingOrder?.let { stale ->
+        // 4.31: the limit comes from the live order (a sync may have changed it); gone order = close the dialog.
+        val order=ui.orders.firstOrNull{it.id==stale.id}
+        if(order==null){ SideEffect{receivingOrder=null}; return@let }
         var quantity by remember(order.id){mutableStateOf("")}
         val value=quantity.trim().replace(',','.').toDoubleOrNull()
         val remaining=order.quantity-order.received

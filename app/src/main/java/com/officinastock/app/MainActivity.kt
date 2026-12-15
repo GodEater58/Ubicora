@@ -31,29 +31,61 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Alignment
 
+/** 4.31: a file picker or the camera may keep the app behind it this long without asking the PIN again. */
+private const val EXTERNAL_GRACE_MS=2*60_000L
+/** 4.31: the AR scan is a screen of Ubicora and a room can take longer to scan. */
+private const val OWN_SCREEN_GRACE_MS=15*60_000L
+
 class MainActivity: FragmentActivity() {
     private val model: StockViewModel by viewModels()
     private var externalActivityPending=false
+    /** 4.31: when the app went behind a picker/camera/AR screen (elapsedRealtime), 0 if it did not. */
+    private var externalStoppedAt=0L
+    private var externalIsOwnScreen=false
+    /** 4.31: the error of the last closing, shown only once a profile is unlocked. */
+    private var crashReport by mutableStateOf<String?>(null)
+    /** 4.31: back from an external screen after too long, or without its result: the PIN is asked again. */
+    private fun lockIfAwayTooLong(resultArrived:Boolean) {
+        if(externalStoppedAt==0L) return
+        val away=android.os.SystemClock.elapsedRealtime()-externalStoppedAt
+        externalStoppedAt=0L
+        if(!resultArrived || away<0 || away>(if(externalIsOwnScreen) OWN_SCREEN_GRACE_MS else EXTERNAL_GRACE_MS)) model.lockForBackground()
+    }
     override fun startActivityForResult(intent:Intent,requestCode:Int,options:Bundle?) {
         // Plain startActivity uses requestCode -1 and never delivers a result (for example legal links).
-        if(requestCode>=0) externalActivityPending=true
+        if(requestCode>=0) { externalActivityPending=true; externalIsOwnScreen=intent.component?.packageName==packageName }
         try { super.startActivityForResult(intent,requestCode,options) }
         catch(e:Exception) { if(requestCode>=0) externalActivityPending=false;throw e }
     }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
         externalActivityPending=false
+        lockIfAwayTooLong(resultArrived=true)   // before the result is used, so a late one finds the session locked
         super.onActivityResult(requestCode,resultCode,data)
     }
     override fun onSaveInstanceState(outState:Bundle) {
         outState.putBoolean("externalActivityPending",externalActivityPending)
+        // Before Android 9 this runs just before onStop: the time of leaving is taken here too.
+        outState.putLong("externalStoppedAt",if(externalStoppedAt==0L && externalActivityPending) android.os.SystemClock.elapsedRealtime() else externalStoppedAt)
+        outState.putBoolean("externalIsOwnScreen",externalIsOwnScreen)
+        outState.putString("crashReport",crashReport)
         super.onSaveInstanceState(outState)
     }
     override fun onStop() {
-        if(!isChangingConfigurations && !externalActivityPending) model.lockForBackground()
+        if(!isChangingConfigurations) {
+            // 4.31: an open picker no longer keeps the session open forever: the time is noted and checked on return.
+            if(externalActivityPending) { if(externalStoppedAt==0L) externalStoppedAt=android.os.SystemClock.elapsedRealtime() }
+            else model.lockForBackground()
+        }
         super.onStop()
+    }
+    override fun onStart() {
+        super.onStart()
+        BiometricLogin.noteClock(this)   // 4.31: the latest time seen, so a clock set back after a reboot is noticed
     }
     // 4.15: while the app is in front, an NFC tag touched with the phone is read (or written) here.
     override fun onResume() {
+        // 4.31: a result always arrives before onResume; none arrived, so the app was reopened from elsewhere.
+        if(externalStoppedAt!=0L) { externalActivityPending=false; lockIfAwayTooLong(resultArrived=false) }
         super.onResume()
         runCatching {
             android.nfc.NfcAdapter.getDefaultAdapter(this)?.enableReaderMode(this,{ tag -> onNfcTag(tag) },
@@ -96,19 +128,14 @@ class MainActivity: FragmentActivity() {
         super.onCreate(savedInstanceState)
         CrashLog.install(this)
         externalActivityPending=savedInstanceState?.getBoolean("externalActivityPending") ?: false
+        externalStoppedAt=savedInstanceState?.getLong("externalStoppedAt") ?: 0L
+        externalIsOwnScreen=savedInstanceState?.getBoolean("externalIsOwnScreen") ?: false
         UiPrefs.init(this)
         if(savedInstanceState==null) readTagIntent(intent)
         // 4.27.1: the error of the last closing, shown once with «Copia» (screenshots may be blocked).
         // Not only on a cold start: after a crash Android often restores the activity from saved state.
-        CrashLog.take(this)?.let { report ->
-            android.app.AlertDialog.Builder(this).setTitle("Ubicora si era chiusa per un errore")
-                .setMessage("Copia il testo e mandalo a chi segue l'app.\n\n"+report.take(1500))
-                .setPositiveButton("Copia") { _,_ ->
-                    getSystemService(android.content.ClipboardManager::class.java)
-                        ?.setPrimaryClip(android.content.ClipData.newPlainText("Errore Ubicora",report))
-                }
-                .setNegativeButton("Chiudi",null).show()
-        }
+        // 4.31: kept until a profile is unlocked (see setContent), never shown on the PIN screen.
+        crashReport=CrashLog.take(this) ?: savedInstanceState?.getString("crashReport")
         // Screens are protected unless the user allows screenshots (Impostazioni › Visualizzazione).
         if(!UiPrefs.screenshots) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
@@ -123,6 +150,16 @@ class MainActivity: FragmentActivity() {
                     androidx.core.view.WindowCompat.getInsetsController(window,window.decorView).apply {
                         isAppearanceLightStatusBars=lightTheme; isAppearanceLightNavigationBars=lightTheme
                     }
+                }
+                crashReport?.takeIf { model.ui.profile!=null && !model.ui.sessionLocked }?.let { report ->
+                    AlertDialog(onDismissRequest={crashReport=null},title={Text("Ubicora si era chiusa per un errore")},
+                        text={Text("Copia il testo e mandalo a chi segue l'app.\n\n"+report.take(1500))},
+                        confirmButton={TextButton(onClick={
+                            getSystemService(android.content.ClipboardManager::class.java)
+                                ?.setPrimaryClip(android.content.ClipData.newPlainText("Errore Ubicora",report))
+                            crashReport=null
+                        }){Text("Copia")}},
+                        dismissButton={TextButton(onClick={crashReport=null}){Text("Chiudi")}})
                 }
                 val allowShots=UiPrefs.screenshots
                 LaunchedEffect(allowShots) {

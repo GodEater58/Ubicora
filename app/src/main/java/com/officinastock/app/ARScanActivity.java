@@ -56,6 +56,8 @@ public class ARScanActivity extends Activity implements GLSurfaceView.Renderer {
     private Button saveButton;
     private volatile Session session;
     private boolean installRequested=false;
+    // 4.31: the camera permission is asked once per screen: asking again on every onResume looped after a denial.
+    private boolean permissionAsked=false;
     private volatile boolean surfaceRunning=false, activityResumed=false;
     private volatile int viewWidth, viewHeight;
     private int glTexture=0, glProgram=0, vertexAttribute=-1, uvAttribute=-1, texUniform=-1;
@@ -76,6 +78,7 @@ public class ARScanActivity extends Activity implements GLSurfaceView.Renderer {
 
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
+        permissionAsked=b!=null&&b.getBoolean("permissionAsked");
         if(android.os.Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
         else getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -128,7 +131,8 @@ public class ARScanActivity extends Activity implements GLSurfaceView.Renderer {
     private void startSessionIfReady(){
         if(!activityResumed || isFinishing() || surfaceRunning)return;
         if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
-            requestPermissions(new String[]{Manifest.permission.CAMERA},REQUEST_CAMERA);return;
+            if(!permissionAsked){permissionAsked=true;requestPermissions(new String[]{Manifest.permission.CAMERA},REQUEST_CAMERA);}
+            return;
         }
         try{
             if(session==null){
@@ -168,8 +172,14 @@ public class ARScanActivity extends Activity implements GLSurfaceView.Renderer {
         super.onRequestPermissionsResult(code,permissions,results);
         if(code==REQUEST_CAMERA){
             if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)startSessionIfReady();
-            else setStatus("La scansione AR richiede il permesso fotocamera.");
+            else{
+                android.widget.Toast.makeText(this,"La scansione AR richiede il permesso fotocamera: concedilo dalle impostazioni dell'app.",android.widget.Toast.LENGTH_LONG).show();
+                finish();
+            }
         }
+    }
+    @Override protected void onSaveInstanceState(Bundle out){
+        super.onSaveInstanceState(out);out.putBoolean("permissionAsked",permissionAsked);
     }
 
     private static FloatBuffer buffer(float[] data){FloatBuffer b=ByteBuffer.allocateDirect(data.length*4).order(ByteOrder.nativeOrder()).asFloatBuffer();b.put(data).position(0);return b;}

@@ -61,6 +61,8 @@ object TeamSyncSchema {
         db.execSQL("""CREATE TABLE IF NOT EXISTS team_sync_peers(
             device_uid TEXT PRIMARY KEY NOT NULL, letter TEXT NOT NULL UNIQUE,
             processed_seq INTEGER NOT NULL DEFAULT 0, last_import INTEGER NOT NULL DEFAULT 0)""")
+        // 4.31: SHA-256 of the per-device secret the satellite sent (never exported in state files); null = old version, not pinned yet.
+        addColumn("team_sync_peers", "secret_hash")
         db.execSQL("""CREATE TABLE IF NOT EXISTS team_sync_conflicts(
             id INTEGER PRIMARY KEY AUTOINCREMENT, letter TEXT NOT NULL, item TEXT NOT NULL,
             detail TEXT NOT NULL, created_at INTEGER NOT NULL)""")

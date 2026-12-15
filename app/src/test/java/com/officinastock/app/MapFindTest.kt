@@ -88,16 +88,16 @@ class MapFindTest {
         // 4.20.1: from the middle of the opening (hinge corner + half the leaf along the wall), not from the leaf.
         assertEquals(19.175f, walk.start.x, .001f); assertEquals(8.7f, walk.start.y, .001f)
         assertEquals(1.175f + 4.7f, walk.metres, .01f)
-        assertEquals("Circa 6 m dall'ingresso", MapRoute.describe(walk))
+        assertEquals("Circa 6 m dall'ingresso", MapRoute.describe(walk.copy(routed = true)))   // 4.31: an unrouted hint gives no metres
         // No door named "ingresso": the nearest one, by its own name.
         val near = MapRoute.walk(listOf(target, back), target)!!
-        assertEquals("Circa 13 m da retro", MapRoute.describe(near))
+        assertEquals("Circa 13 m da retro", MapRoute.describe(near.copy(routed = true)))
         assertNull(MapRoute.walk(listOf(target), target))
         // A sliding gate is drawn across the opening: the walk starts from its centre, and it counts as an entrance.
         val gate = Placement(9, 1, "Cancello", "cancello", 10f, 12f, false, 4f, .2f, 0f)
         val gateWalk = MapRoute.walk(listOf(target, gate), target)!!
         assertEquals(PointMetres(10f, 12f), gateWalk.start)
-        assertEquals("Circa 16 m dal cancello", MapRoute.describe(gateWalk))
+        assertEquals("Circa 16 m dal cancello", MapRoute.describe(gateWalk.copy(routed = true)))
         assertTrue(PlanGeometry.collisions(gate, listOf(target, gate)).isEmpty())
         // Where it is, in full words.
         val sc2 = shelf(4, "sc2", 1f, 1f, levels = 2, slots = 3)

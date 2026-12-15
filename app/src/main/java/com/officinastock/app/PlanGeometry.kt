@@ -180,6 +180,16 @@ object PlanGeometry {
         return abs(localX)<=(p.width/2+padding) && abs(localY)<=(p.depth/2+padding)
     }
 
+    /**
+     * 4.31: the structure under a tap. An exact hit beats one within the margin, then a real structure beats a flat
+     * one (corridor, door, gate) drawn over it; only then the newest. Before, the newest always won.
+     */
+    fun hitTest(point:PointMetres,placements:List<Placement>):Placement? {
+        fun flat(p:Placement)=p.kind=="Corridoio"||PlacementKinds.isPassage(p.kind)
+        return placements.withIndex().filter{contains(point,it.value)}
+            .maxWithOrNull(compareBy<IndexedValue<Placement>>({contains(point,it.value,0f)},{!flat(it.value)},{it.index}))?.value
+    }
+
     /** Half extents of the rotated footprint on the room axes. */
     fun extents(p:Placement):PointMetres {
         val angle=Math.toRadians(p.rotation.toDouble())
@@ -239,7 +249,8 @@ object PlanGeometry {
         val trimmed=label.trim()
         Regex("^(.*?)([0-9]+)$").matchEntire(trimmed)?.let { m ->
             val digits=m.groupValues[2]
-            val next=(digits.toLong()+1).toString().padStart(digits.length,'0')
+            // 4.31: BigInteger: 19+ digits overflowed Long and crashed "Crea in fila" while composing.
+            val next=(digits.toBigInteger()+java.math.BigInteger.ONE).toString().padStart(digits.length,'0')
             return m.groupValues[1]+next
         }
         Regex("^(.*?[^A-Za-z])?([A-Y])$").matchEntire(trimmed)?.let { m ->

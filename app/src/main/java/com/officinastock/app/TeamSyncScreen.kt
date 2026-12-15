@@ -269,7 +269,7 @@ import java.util.Locale
                     Text(c.detail, fontSize = 12.sp, color = TextSecondary); Text(date(c.createdAt), fontSize = 10.sp, color = TextSecondary) }
             }
         }
-    }, confirmButton = { TextButton(onClick = { model.dismissTeamConflicts(); showConflicts = false }) { Text("Ho controllato, cancella elenco") } },
+    }, confirmButton = { TextButton(onClick = { model.dismissTeamConflicts(t.conflicts.map { it.id }); showConflicts = false }) { Text("Ho controllato, cancella elenco") } },
         dismissButton = { TextButton(onClick = { showConflicts = false }) { Text("Chiudi") } })
 
 
@@ -333,6 +333,10 @@ import java.util.Locale
                         Text(c)
                     }
                 }
+            }
+            // 4.31: a satellite restored from an old backup sends a new key and is refused until the central forgets the old one.
+            TextButton(onClick = { model.resetTeamPeerKey(l); editScope = null }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Telefono reinstallato o ripristinato: riconoscilo di nuovo", fontSize = 13.sp)
             }
         }
     }, confirmButton = { TextButton(onClick = {

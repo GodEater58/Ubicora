@@ -44,9 +44,32 @@ object BiometricLogin {
     const val PIN_EVERY_MS = 7L * 24 * 60 * 60 * 1000
     /** Called after every correct PIN: the 7 days start again. */
     fun pinUsed(context: Context, profileId: Long, now: Long = System.currentTimeMillis()) {
+        val awake = observe(context, now, force = true)
         prefs(context).edit().putLong("pin_at_$profileId", now).putLong("pin_up_$profileId", android.os.SystemClock.elapsedRealtime())
-            .putInt("pin_boot_$profileId", bootCount(context)).apply()
+            .putInt("pin_boot_$profileId", bootCount(context)).putLong("pin_awake_$profileId", awake).apply()
     }
+    /** 4.31: called each time the app comes to the front: keeps the latest wall time and the awake time up to date. */
+    fun noteClock(context: Context) { observe(context, System.currentTimeMillis(), force = true) }
+    /**
+     * 4.31: records the latest wall time seen and adds the monotonic time passed since the last call to a
+     * counter kept across reboots ([awakeAfter]); returns that counter. Writes at most once a minute unless [force].
+     */
+    private fun observe(context: Context, now: Long, force: Boolean): Long {
+        val p = prefs(context)
+        val boot = bootCount(context); val up = android.os.SystemClock.elapsedRealtime()
+        val before = p.getLong("awake", 0L); val seen = p.getLong("clock_seen", 0L); val lastBoot = p.getInt("awake_boot", -2)
+        val awake = awakeAfter(before, lastBoot, p.getLong("awake_up", -1L), boot, up)
+        if (force || boot != lastBoot || now > seen + 60_000L || awake > before + 60_000L)
+            p.edit().putLong("clock_seen", maxOf(seen, now)).putLong("awake", awake).putInt("awake_boot", boot).putLong("awake_up", up).apply()
+        return awake
+    }
+    /**
+     * 4.31: time that surely passed, on the monotonic clock nobody can set: in the same boot the exact
+     * difference; after a reboot at least the time since the phone started. It only grows.
+     */
+    internal fun awakeAfter(awake: Long, lastBoot: Int, lastUp: Long, boot: Int, up: Long): Long =
+        if (lastUp >= 0L && up >= lastUp && (boot < 0 || boot == lastBoot)) awake + (up - lastUp)
+        else awake + up.coerceAtLeast(0L)
     private fun bootCount(context: Context) =
         android.provider.Settings.Global.getInt(context.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1)
     /**
@@ -56,11 +79,19 @@ object BiometricLogin {
     fun pinStillFresh(context: Context, profileId: Long, now: Long = System.currentTimeMillis()): Boolean {
         val p = prefs(context)
         val seen = p.getLong("clock_seen", 0L)
-        if (now > seen + 60_000L) p.edit().putLong("clock_seen", now).apply()   // called from composition: write at most once a minute
+        val awake = observe(context, now, force = false)   // called from composition: writes at most once a minute
         val boot = bootCount(context)
         return pinFresh(p.getLong("pin_at_$profileId", 0L), now, seen,
-            p.getInt("pin_boot_$profileId", -2), boot, p.getLong("pin_up_$profileId", -1L), android.os.SystemClock.elapsedRealtime())
+            p.getInt("pin_boot_$profileId", -2), boot, p.getLong("pin_up_$profileId", -1L), android.os.SystemClock.elapsedRealtime()) &&
+            awakeFresh(p.getLong("pin_awake_$profileId", -1L), awake)
     }
+    /**
+     * 4.31: after a reboot the date can be set back to just after the last time seen, again and again. The
+     * awake time counted since the PIN cannot: it must be under 7 days too. A PIN typed before 4.31 has no
+     * count yet ([pinAwake] -1): the PIN is asked once.
+     */
+    internal fun awakeFresh(pinAwake: Long, awake: Long): Boolean =
+        pinAwake >= 0L && awake >= pinAwake && awake - pinAwake < PIN_EVERY_MS
     /**
      * 4.27: the date alone can be moved back to just after the last PIN over and over. Two more checks:
      * the wall clock may never go back more than [CLOCK_SLACK_MS] below the latest time this phone has seen,

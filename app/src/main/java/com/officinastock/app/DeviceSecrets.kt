@@ -16,6 +16,8 @@ import javax.crypto.spec.GCMParameterSpec
  *
  * Where the Keystore is not available (unit tests, very unusual devices) values stay readable,
  * exactly as before 4.11; values written before 4.11 are read as they are and sealed on next write.
+ * 4.31: such readable values never go into a backup: BackupArchive leaves out every team secret that
+ * [isSealed] does not recognise, so the fallback keeps the app working but fails closed for export.
  */
 object DeviceSecrets {
     private const val ALIAS = "ubicora_device_secrets_v1"

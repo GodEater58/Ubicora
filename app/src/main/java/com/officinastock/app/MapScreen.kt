@@ -491,8 +491,10 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                         flyJob?.cancel()   // the hand wins over a camera still gliding
                         val cameraNow=viewport(size.width.toFloat(),size.height.toFloat(),zoom,panX,panY,34.dp.toPx())
                         val initial=PointMetres(down.position.x,down.position.y)
-                        val startWorld=cameraNow.bounded(cameraNow.toWorld(initial))
-                        val hit=livePlacements.lastOrNull { PlanGeometry.contains(startWorld,it) }
+                        // 4.31: hit tests use the real point: clamped, a tap on the dark margin hit the structures on the room edge.
+                        val tapWorld=cameraNow.toWorld(initial)
+                        val startWorld=cameraNow.bounded(tapWorld)
+                        val hit=PlanGeometry.hitTest(tapWorld,livePlacements)
                         val picking=pickIds!=null
                         val target=if(mode==EditorTool.FURNITURE && !picking) hit else null
                         val initialFurniture=target?.let{PointMetres(it.x,it.y)}
@@ -570,8 +572,8 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                         }
                         // 4.20: walls are measured while editing; exploring, a tap on the floor does nothing.
                         val tappedWall=if(!dragged && hit==null && mode==EditorTool.FURNITURE)
-                            liveWalls.minByOrNull{PlanGeometry.distanceToWall(startWorld,it)}
-                                ?.takeIf{PlanGeometry.distanceToWall(startWorld,it)*cameraNow.scale<=wallTapPx} else null
+                            liveWalls.minByOrNull{PlanGeometry.distanceToWall(tapWorld,it)}
+                                ?.takeIf{PlanGeometry.distanceToWall(tapWorld,it)*cameraNow.scale<=wallTapPx} else null
                         if(mode==EditorTool.WALL){
                             val from=wallAnchor ?: PlanGeometry.wallPoint(startWorld,null,liveWalls,snapTolerance(14.dp.toPx(),cameraNow.scale,null,startWorld),snapGrid,false).point
                             val point=cameraNow.bounded(cameraNow.toWorld(last))
@@ -599,7 +601,9 @@ fun NativeMapScreen(model:StockViewModel,onAr:()->Unit,onSettings:()->Unit={}) {
                                     val updated=livePlacements.firstOrNull{it.id==target.id}
                                     if(updated!=null){
                                         val snapped=if(magnet) PlanGeometry.snapToNeighbors(updated,livePlacements,liveWalls) else PointMetres(updated.x,updated.y)
-                                        model.commitMove(updated.id,initialFurniture.x,initialFurniture.y,snapped.x,snapped.y)
+                                        // 4.31: back where it started (a drag only moves, never turns): no empty undo step, redo kept.
+                                        if(PlanGeometry.distance(snapped,initialFurniture)<1e-4f) model.previewMove(updated.id,initialFurniture.x,initialFurniture.y)
+                                        else model.commitMove(updated.id,initialFurniture.x,initialFurniture.y,snapped.x,snapped.y)
                                     }
                                 }
                             }else if(!dragged)selectedId=null

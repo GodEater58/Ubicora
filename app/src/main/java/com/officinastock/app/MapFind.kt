@@ -148,6 +148,8 @@ object MapRoute {
             else -> "da $door"
         }
         val by = if (walk.from.kind == "Cancello") "Accanto al cancello" else "Accanto alla porta"
+        // 4.31: the right-angled hint ignores the walls: its length is not a real distance (as in distanceText).
+        if (!walk.routed) return "Percorso indicativo: nessun passaggio libero trovato"
         return if (m < 1.5f) by else "Circa ${m.roundToInt()} m $name"
     }
 }
@@ -252,14 +254,19 @@ object MapPath {
         fun centre(c: Int, r: Int) = PointMetres((c + .5f) * cell, (r + .5f) * cell)
         val blocked = BooleanArray(cols * rows) { i ->
             val p = centre(i % cols, i / cols)
-            obstacles.any { PlanGeometry.contains(p, it, CLEARANCE) } || walls.any { PlanGeometry.distanceToWall(p, it) < CLEARANCE + cell / 2f }
+            // 4.31: only the clearance, not half a cell more: on a coarse grid that closed 1 m openings. Thin walls
+            // between two free centres are caught by [crosses] on every step instead.
+            obstacles.any { PlanGeometry.contains(p, it, CLEARANCE) } || walls.any { PlanGeometry.distanceToWall(p, it) < CLEARANCE }
         }
         fun cellOf(p: PointMetres) = (p.x / cell).toInt().coerceIn(0, cols - 1) to (p.y / cell).toInt().coerceIn(0, rows - 1)
         val (sc, sr) = cellOf(start); val (ec, er) = cellOf(end)
         val s = sr * cols + sc; val e = er * cols + ec
         // The start lies on the opening and the end inside the target: they are always walkable. The cells right
         // around the opening too (4.29.1): a door set in a wall is closer to it than the clearance.
-        for (dr in -1..1) for (dc in -1..1) { val c = sc + dc; val r = sr + dr; if (c in 0 until cols && r in 0 until rows) blocked[r * cols + c] = false }
+        val opening = BooleanArray(cols * rows)
+        for (dr in -1..1) for (dc in -1..1) { val c = sc + dc; val r = sr + dr; if (c in 0 until cols && r in 0 until rows) { blocked[r * cols + c] = false; opening[r * cols + c] = true } }
+        // 4.31: a step may not go through a wall, except right at the opening, where the door sits in the wall.
+        fun throughWall(i: Int, n: Int, a: PointMetres, b: PointMetres) = !opening[i] && !opening[n] && walls.any { crosses(a, b, it) }
         blocked[s] = false; blocked[e] = false
         // The target itself is not an obstacle (it is excluded from [placements]), so the cells around its centre are free.
         val cost = FloatArray(cols * rows) { Float.MAX_VALUE }
@@ -283,6 +290,7 @@ object MapPath {
                 if (blocked[n] || closed[n]) continue
                 // No cutting corners: a diagonal step needs both straight neighbours free.
                 if (dc != 0 && dr != 0 && (blocked[r * cols + nc] || blocked[nr * cols + c])) continue
+                if (throughWall(i, n, centre(c, r), centre(nc, nr))) continue
                 val next = cost[i] + if (dc != 0 && dr != 0) 1.4142f else 1f
                 if (next < cost[n]) { cost[n] = next; came[n] = i; open.add((next + h(n)) to n) }
             }
@@ -294,11 +302,15 @@ object MapPath {
         fun clear(a: PointMetres, b: PointMetres): Boolean {
             val len = kotlin.math.hypot(b.x - a.x, b.y - a.y)
             val n = (len / (cell / 4f)).toInt().coerceAtLeast(1)   // fine enough not to clip a blocked corner between samples
+            var before = a; var beforeCell = -1
             for (k in 0..n) {
                 val t = k / n.toFloat()
-                val (c, r) = cellOf(PointMetres(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t))
+                val here = PointMetres(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+                val (c, r) = cellOf(here)
                 val i = r * cols + c
                 if (blocked[i] && i != s && i != e) return false
+                if (beforeCell >= 0 && throughWall(beforeCell, i, before, here)) return false
+                before = here; beforeCell = i
             }
             return true
         }
@@ -309,5 +321,13 @@ object MapPath {
             out.add(points[next]); at = next
         }
         return out
+    }
+
+    /** True when the segment [a]–[b] crosses or touches the wall; running along its line does not count. */
+    fun crosses(a: PointMetres, b: PointMetres, w: Wall): Boolean {
+        fun side(px: Float, py: Float, qx: Float, qy: Float, rx: Float, ry: Float) = (qx - px) * (ry - py) - (qy - py) * (rx - px)
+        val d1 = side(w.x1, w.y1, w.x2, w.y2, a.x, a.y); val d2 = side(w.x1, w.y1, w.x2, w.y2, b.x, b.y)
+        val d3 = side(a.x, a.y, b.x, b.y, w.x1, w.y1); val d4 = side(a.x, a.y, b.x, b.y, w.x2, w.y2)
+        return d1 * d2 <= 0f && d3 * d4 <= 0f && !(d1 == 0f && d2 == 0f)
     }
 }
