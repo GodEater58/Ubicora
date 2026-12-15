@@ -11,7 +11,7 @@ class BurstScanLogicTest {
         assertEquals(1.0, BurstQty.initial(0.0), 0.0)
         assertEquals(3.0, BurstQty.more(2.0, 3.0), 0.0)
         assertEquals(3.0, BurstQty.more(3.0, 3.0), 0.0)
-        assertEquals(2.5, BurstQty.more(2.5, 3.0), 0.0)
+        assertEquals(3.0, BurstQty.more(2.5, 3.0), 0.0)   // 4.31: the last step reaches what is left
         assertEquals(1.0, BurstQty.less(2.0), 0.0)
         assertEquals(1.0, BurstQty.less(1.0), 0.0)
         assertEquals(0.5, BurstQty.less(0.5), 0.0)
