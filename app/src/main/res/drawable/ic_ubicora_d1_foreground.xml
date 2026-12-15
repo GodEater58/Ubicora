@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Simbolo D1: U con spessore. Ridotta al 78% per stare nella zona sicura di 66 dp. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:scaleX="0.78" android:scaleY="0.78" android:translateX="13.44" android:translateY="13.05">
+        <path android:strokeColor="#155E63" android:strokeWidth="13" android:fillColor="#00000000"
+            android:pathData="M35,31 V59 A19,19 0 0 0 73,59 V31" />
+        <path android:strokeColor="#5CC8BE" android:strokeWidth="13" android:fillColor="#00000000"
+            android:pathData="M31,27 V55 A19,19 0 0 0 69,55 V27" />
+    </group>
+</vector>

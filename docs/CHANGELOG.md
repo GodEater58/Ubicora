@@ -4,6 +4,7 @@ Dalla più recente. Ogni voce rimanda alle note complete.
 
 | Versione | Novità principali |
 |---|---|
+| [4.32.0](CHANGELOG_4_32_0.md) | nuova icona D1 (U con spessore) e avvio animato con «Il pezzo giusto, subito.». |
 | [4.31.3](CHANGELOG_4_31_3.md) | vista 3D: numeri sul tetto del proprio scaffale; note dell'articolo con il titolo. |
 | [4.31.2](CHANGELOG_4_31_2.md) | vista 3D: il pulsante «articoli senza posto» non copre più il riquadro dello scaffale. |
 | [4.31.1](CHANGELOG_4_31_1.md) | Squadra: pulsanti demo nascosti con il telefono collegato, messaggio corretto, «Scollega questo telefono» allineato. |
