@@ -96,10 +96,38 @@ class MapFeaturesTest {
         val copy = db.placement(db.duplicatePlacement(shelf, 5f, 2f))!!
         assertEquals("Scaffale B", copy.label); assertEquals(5, copy.levels); assertEquals(4, copy.slots)
         val row = db.createPlacementRow(shelf, 3, .5f, true)
-        assertEquals(listOf("Scaffale B", "Scaffale C", "Scaffale D"), row.map { db.placement(it)!!.label })
+        assertEquals(listOf("Scaffale C", "Scaffale D", "Scaffale E"), row.map { db.placement(it)!!.label })
         val before = db.placements(warehouse).size
         rejects { db.createPlacementRow(shelf, 20, 1f, false) } // 20 shelves of 2 m cannot fit in 12 m
         assertEquals(before, db.placements(warehouse).size)
+    }
+
+    @Test fun nextFreeLabelSkipsTakenNames() {
+        assertEquals("S3", PlanGeometry.nextFreeLabel("S1", listOf("S2")))
+        assertEquals("S3", PlanGeometry.nextFreeLabel("S1", listOf(" s2 ")))
+    }
+
+    @Test fun duplicateNeverRepeatsALabel() {
+        val shelf = db.addPlacement(warehouse, "Scaffale", "Scaffale A", 1.5f, 2f)
+        val a = db.placement(db.duplicatePlacement(shelf, 5f, 2f))!!.label
+        val b = db.placement(db.duplicatePlacement(shelf, 7f, 2f))!!.label
+        assertEquals(listOf("Scaffale B", "Scaffale C"), listOf(a, b))
+        rejects { db.duplicatePlacement(shelf, 9f, 2f, "scaffale b") }
+    }
+
+    @Test fun renameRejectsDuplicateLabel() {
+        val a = db.addPlacement(warehouse, "Scaffale", "A", 2f, 2f)
+        val b = db.addPlacement(warehouse, "Scaffale", "B", 6f, 2f)
+        rejects { db.renamePlacement(b, " a ") }
+        rejects { db.addPlacement(warehouse, "Scaffale", "A", 9f, 2f) }
+        db.renamePlacement(a, "a") // only the case changes: allowed
+        assertEquals("a", db.placement(a)!!.label)
+    }
+
+    @Test fun doorsMayRepeatTheirName() {
+        val door = db.addPlacement(warehouse, "Porta", "Porta", 1f, 1f)
+        db.addPlacement(warehouse, "Porta", "Porta", 3f, 1f)
+        db.renamePlacement(door, "Porta")
     }
 
     @Test fun geometryHelpers() {

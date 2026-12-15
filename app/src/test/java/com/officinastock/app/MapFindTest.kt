@@ -146,6 +146,37 @@ class MapFindTest {
         assertNull(MapLabels.place(edge, 40f, 20f, 6f, listOf(edge, ScreenBox(20f, 0f, 400f, 400f)), 400f, 400f))
     }
 
+    @Test fun placeHonoursPreferredSide() {
+        val box = ScreenBox(100f, 100f, 120f, 160f)
+        val toward = MapLabels.place(box, 40f, 20f, 6f, 400f, 400f, Pair(0f, 130f)) { true }!!
+        assertTrue(toward.right < box.left)   // room centre on the left: name goes left
+        assertEquals(MapLabels.place(box, 40f, 20f, 6f, 400f, 400f) { true }!!.left, 126f)   // default: right first
+    }
+
+    @Test fun shortNameIsItsOwnCode() {
+        assertEquals("A", MapLabels.code("A")); assertEquals("AB1", MapLabels.code(" AB1 "))
+        assertEquals("", MapLabels.code("Scaffale")); assertEquals("", MapLabels.code(""))
+    }
+
+    @Test fun shortCodeAndCheckWithoutListsAgreeWithTheListVersion() {
+        assertEquals("A", MapLabels.code("A · Ricambi")); assertEquals("", MapLabels.code("Scaffale 5"))
+        val box = ScreenBox(100f, 100f, 120f, 160f); val neighbour = ScreenBox(124f, 100f, 150f, 160f)
+        assertEquals(MapLabels.place(box, 40f, 20f, 6f, listOf(box, neighbour), 400f, 400f),
+            MapLabels.place(box, 40f, 20f, 6f, 400f, 400f) { b -> !b.intersects(box) && !b.intersects(neighbour) })
+    }
+
+    @Test fun predicateVersionMatchesListVersionOnManyLayouts() {
+        val rnd = java.util.Random(7)
+        repeat(300) {
+            val l = rnd.nextFloat() * 300f; val t = rnd.nextFloat() * 300f
+            val s = ScreenBox(l, t, l + 10f + rnd.nextFloat() * 60f, t + 10f + rnd.nextFloat() * 60f)
+            val taken = List(rnd.nextInt(6)) { val x = rnd.nextFloat() * 400f; val y = rnd.nextFloat() * 400f; ScreenBox(x, y, x + 60f, y + 40f) }
+            assertEquals(MapLabels.place(s, 50f, 18f, 6f, taken, 400f, 400f),
+                MapLabels.place(s, 50f, 18f, 6f, 400f, 400f) { b -> taken.none { it.intersects(b) } })
+        }
+        assertEquals("", MapLabels.code(" · Ricambi")); assertEquals("A", MapLabels.code(" A · B · C"))
+    }
+
     @Test fun middleOfADoorOpeningFollowsItsRotation() {
         val door = Placement(1, 1, "Porta", "ingresso", 5f, 5f, false, 1f, .2f, 0f)
         assertEquals(4.5f, PlanGeometry.passageMid(door).x, .001f); assertEquals(4.6f, PlanGeometry.passageMid(door).y, .001f)

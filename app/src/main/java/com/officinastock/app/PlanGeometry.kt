@@ -261,6 +261,14 @@ object PlanGeometry {
         }
         return "$trimmed 2"
     }
+    fun sameLabel(a:String,b:String):Boolean = a.trim().lowercase(java.util.Locale.ITALY)==b.trim().lowercase(java.util.Locale.ITALY)
+    /** [nextLabel] repeated until the result is not in [taken]. */
+    fun nextFreeLabel(label:String,taken:Collection<String>):String {
+        var next=nextLabel(label)
+        var guard=0
+        while(taken.any { sameLabel(it,next) } && guard++<10_000) next=nextLabel(next)
+        return next
+    }
     /** Centres for a row of [count] copies after [source], spaced by [gap] metres along x or y. */
     fun rowCentres(source:Placement,count:Int,gap:Float,vertical:Boolean):List<PointMetres> {
         require(count in 1..50 && gap.isFinite() && gap in 0f..20f) { "Fila non valida: 1–50 copie, distanza 0–20 m" }

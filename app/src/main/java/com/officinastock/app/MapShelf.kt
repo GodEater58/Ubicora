@@ -147,7 +147,7 @@ import java.util.Locale
     labelItem?.let { id -> u.items.firstOrNull { it.id == id }?.let { QrLabelDialog(it, onDismiss = { labelItem = null }) } ?: run { labelItem = null } }
     transferFor?.let { id -> u.items.firstOrNull { it.id == id }?.let { TransferDialog(it, model, onClose = { transferFor = null }) } ?: run { transferFor = null } }
     if (showQr) PlacementQrDialog(p, u.items, onDismiss = { showQr = false })
-    if (editing) PlacementDetailDialog(p, u.items, model, onQr = { showQr = true }, onDismiss = { editing = false }, startEditing = true)
+    if (editing) PlacementDetailDialog(p, u.items, model, onQr = { showQr = true }, onDismiss = { editing = false }, startEditing = true, placements = u.placements)
     freeCell?.let { cell ->
         PutHereDialog(p, cell, u.items, onClose = { freeCell = null }) { itemId ->
             model.assignItem(itemId, p.id, cell.level, cell.slot); freeCell = null

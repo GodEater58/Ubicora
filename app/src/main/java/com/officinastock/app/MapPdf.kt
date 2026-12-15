@@ -105,7 +105,11 @@ object MapPdf {
                 c.drawLine(x, r.top, x, r.bottom, stroke)
             }
             c.restore()
-            c.drawText(QrLabels.fit(label, p.label, maxOf(40f, p.width * scale + 30f)), X(p.x), Y(p.y) + 2.5f, label)
+            // 4.33: a cut name ("Scaffal…") is ambiguous on paper: the short code is printed instead when there is one.
+            val room = maxOf(40f, p.width * scale + 30f)
+            val code = MapLabels.code(p.label)
+            val name = if (code.isNotEmpty() && label.measureText(p.label) > room) code else p.label
+            c.drawText(QrLabels.fit(label, name, room), X(p.x), Y(p.y) + 2.5f, label)
             if (p.holdsStock) c.drawText("${counts[p.id] ?: 0} art.", X(p.x), Y(p.y) + 10f, badge)
         }
     }

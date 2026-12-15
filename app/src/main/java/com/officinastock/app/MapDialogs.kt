@@ -91,8 +91,20 @@ import java.util.Locale
     },confirmButton={TextButton(onClick={onSave(parsedW!!,parsedH!!)},enabled=parsedW!=null&&parsedW in 2f..150f&&parsedH!=null&&parsedH in 2f..150f){Text("Applica")}},dismissButton={TextButton(onClick=onClose){Text("Annulla")}})
 }
 
-@Composable internal fun CreatePlacementDialog(onCancel:()->Unit,onCreate:(String,String)->Unit){
+/** Nomi già usati da strutture che contengono merce (le altre — porte, colonne, corridoi — possono ripetersi). */
+private fun takenLabels(all:List<Placement>,exceptId:Long?=null)=all.filter{it.holdsStock&&it.id!=exceptId}.map{it.label}
+
+/** Errore + suggerimento toccabile per un nome già usato; [onPick] inserisce il primo nome libero. */
+private fun dupSupport(label:String,taken:List<String>,onPick:(String)->Unit):(@Composable ()->Unit)?{
+    if(label.isBlank()||taken.none{PlanGeometry.sameLabel(it,label)}) return null
+    val free=PlanGeometry.nextFreeLabel(label.trim(),taken)
+    return {Text("Nome già usato · tocca per usare «$free»",Modifier.clickable{onPick(free)})}
+}
+
+@Composable internal fun CreatePlacementDialog(placements:List<Placement>,onCancel:()->Unit,onCreate:(String,String)->Unit){
     var kind by remember{mutableStateOf("Scaffale")};var label by remember{mutableStateOf("")}
+    val taken=remember(placements){takenLabels(placements)}
+    val dup=if(PlacementKinds.holdsStock(kind)) dupSupport(label,taken){label=it} else null
     AlertDialog(onDismissRequest=onCancel,title={Text("Nuova struttura")},text={
         Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
             Text("Appare al centro di ciò che stai guardando, con dimensioni modificabili. Trascinala prima di bloccarla.",color=TextSecondary,fontSize=12.sp)
@@ -106,18 +118,20 @@ import java.util.Locale
             Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){PlacementKinds.landmarks.forEach{v ->
                 FilterChip(selected=kind==v,onClick={kind=v},label={Text(v,fontSize=11.sp)})
             }}
-            OutlinedTextField(value=label,onValueChange={label=it.take(80)},label={Text(if(kind in PlacementKinds.landmarks)"Nome (es. Ingresso)" else "Nome / ubicazione")},singleLine=true,modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(value=label,onValueChange={label=it.take(80)},label={Text(if(kind in PlacementKinds.landmarks)"Nome (es. Ingresso)" else "Nome / ubicazione")},isError=dup!=null,supportingText=dup,singleLine=true,modifier=Modifier.fillMaxWidth())
         }
-    },confirmButton={TextButton(onClick={onCreate(kind,label.trim())},enabled=label.isNotBlank()){Text("Crea")}},dismissButton={TextButton(onClick=onCancel){Text("Annulla")}})
+    },confirmButton={TextButton(onClick={onCreate(kind,label.trim())},enabled=label.isNotBlank()&&dup==null){Text("Crea")}},dismissButton={TextButton(onClick=onCancel){Text("Annulla")}})
 }
 
-@Composable internal fun PlacementRowDialog(p:Placement,onClose:()->Unit,onCreate:(Int,Float,Boolean)->Unit){
+@Composable internal fun PlacementRowDialog(p:Placement,placements:List<Placement>,onClose:()->Unit,onCreate:(Int,Float,Boolean)->Unit){
     var count by remember{mutableIntStateOf(3)}
     var gap by remember{mutableStateOf("1")}
     var vertical by remember{mutableStateOf(false)}
     val gapValue=gap.replace(',','.').toFloatOrNull()
-    var preview=p.label
-    val names=(1..count).map{ preview=PlanGeometry.nextLabel(preview);preview }
+    val names=remember(p.label,count,placements){
+        val used=takenLabels(placements).toMutableList();var cur=p.label
+        (1..count).map{ cur=PlanGeometry.nextFreeLabel(cur,used);used+=cur;cur }
+    }
     AlertDialog(onDismissRequest=onClose,title={Text("Crea in fila")},text={
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("Copie di «${p.label}» con stessa forma e ripiani, una dopo l'altra.",fontSize=12.sp,color=TextSecondary)
@@ -161,10 +175,13 @@ import java.util.Locale
         dismissButton={TextButton(onClick=onClose){Text("Annulla")}})
 }
 
-@Composable internal fun PlacementDetailDialog(p:Placement,items:List<StockItem>,model:StockViewModel,onQr:()->Unit,onDismiss:()->Unit,startEditing:Boolean=false){
+@Composable internal fun PlacementDetailDialog(p:Placement,items:List<StockItem>,model:StockViewModel,onQr:()->Unit,onDismiss:()->Unit,startEditing:Boolean=false,placements:List<Placement> = emptyList()){
+    val taken=remember(placements,p.id){takenLabels(placements.filter{it.warehouseId==p.warehouseId},p.id)}
     var articleQuery by remember(p.id){mutableStateOf("")}
     var askDelete by remember {mutableStateOf(false)}
     var name by remember(p.id,p.label){mutableStateOf(p.label)}
+    val nameDup=if(p.holdsStock) dupSupport(name,taken){name=it} else null
+    val existingDup=p.holdsStock&&taken.any{PlanGeometry.sameLabel(it,p.label)}
     var w by remember(p.id,p.width){mutableStateOf("${p.width}")}
     var d by remember(p.id,p.depth){mutableStateOf("${p.depth}")}
     var angle by remember(p.id,p.rotation){mutableFloatStateOf(p.rotation)}
@@ -237,8 +254,17 @@ import java.util.Locale
             }
             } else {
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(name,{name=it.take(80)},label={Text("Nome")},singleLine=true,modifier=Modifier.weight(1f))
-                TextButton(onClick={model.renamePlacement(p.id,name)},enabled=name.isNotBlank()&&name.trim()!=p.label){Text("Rinomina")}
+                OutlinedTextField(name,{name=it.take(80)},label={Text("Nome")},isError=nameDup!=null,supportingText=nameDup,singleLine=true,modifier=Modifier.weight(1f))
+                TextButton(onClick={model.renamePlacement(p.id,name)},enabled=name.isNotBlank()&&name.trim()!=p.label&&nameDup==null){Text("Rinomina")}
+            }
+            if(existingDup) {
+                val free=PlanGeometry.nextFreeLabel(p.label,taken)
+                Surface(color=MaterialTheme.colorScheme.errorContainer,shape=RoundedCornerShape(12.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(start=10.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Text("Nome uguale a un altro scaffale",fontSize=12.sp,color=MaterialTheme.colorScheme.onErrorContainer,modifier=Modifier.weight(1f))
+                        TextButton(onClick={model.renamePlacement(p.id,free)}){Text("Rinomina in «$free»",fontSize=12.sp)}
+                    }
+                }
             }
             // 4.20.1: a hinged door or a sliding gate; the walk on the map starts from the middle of the opening.
             if(PlacementKinds.isPassage(p.kind)) {
