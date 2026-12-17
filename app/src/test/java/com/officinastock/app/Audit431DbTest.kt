@@ -56,9 +56,9 @@ class Audit431DbTest {
 
     @Test fun undoneMovementsAreNotConsumption(){
         db.movement(item,-3.0,"Prelievo")
-        db.movement(item,3.0,"Annullato: Prelievo 3 pz · Cuscinetto")
+        db.movement(item,3.0,"Annullato: Prelievo 3 pz · Cuscinetto",system=true)
         db.movement(item,5.0,"Carico")
-        db.movement(item,-5.0,"Annullato: Carico 5 pz · Cuscinetto")
+        db.movement(item,-5.0,"Annullato: Carico 5 pz · Cuscinetto",system=true)
         db.movement(item,-2.0,"Prelievo")
         val usage=db.usageSummary(source,System.currentTimeMillis()+1000).single { it.itemId==item }
         assertEquals(2.0,usage.consumed7,0.0)

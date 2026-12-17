@@ -43,11 +43,12 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- 4.20: a shelf or article tag written by Ubicora opens the app even when it is closed. -->
+            <!-- 4.20: a shelf or article tag written by Ubicora opens the app even when it is closed.
+                 4.34: only Ubicora's own tags, not every text tag. -->
             <intent-filter>
                 <action android:name="android.nfc.action.NDEF_DISCOVERED" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
+                <data android:mimeType="application/x-ubicora" />
             </intent-filter>
         </activity>
     </application>

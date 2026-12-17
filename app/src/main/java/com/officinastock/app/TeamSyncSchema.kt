@@ -66,6 +66,8 @@ object TeamSyncSchema {
         db.execSQL("""CREATE TABLE IF NOT EXISTS team_sync_conflicts(
             id INTEGER PRIMARY KEY AUTOINCREMENT, letter TEXT NOT NULL, item TEXT NOT NULL,
             detail TEXT NOT NULL, created_at INTEGER NOT NULL)""")
+        // 4.34: "1" = a satellite's change the central refused: it travels back to that satellite.
+        addColumn("team_sync_conflicts", "notify")
         // 4.21: changes of article cards asked by maintainers (satellite: its own; central: the ones to validate).
         db.execSQL("""CREATE TABLE IF NOT EXISTS team_edits(
             uid TEXT PRIMARY KEY NOT NULL, letter TEXT NOT NULL, item_uid TEXT NOT NULL, item_label TEXT NOT NULL,
@@ -90,6 +92,15 @@ object TeamSyncSchema {
                 OR OLD.shelf_level IS NOT NEW.shelf_level OR OLD.shelf_slot IS NOT NEW.shelf_slot)
             BEGIN INSERT INTO team_sync_outbox(kind,ref_id,created_at) VALUES('LOCATE',NEW.id,$now); END""")
         createScopeTriggers(db)
+        // 4.34: no line no longer means "every permission" but "nothing assigned yet". The satellites a central
+        // already knew keep what they had: a maintainer of every category, now written down.
+        // Done once, at the first open of 4.34 (also where there is no team yet, so a later central never runs it).
+        if (setting(db, "scopes_written") == null) {
+            if (setting(db, "role") == "central")
+                db.rawQuery("SELECT letter FROM team_sync_peers", null).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+                    .filter { setting(db, "scope:$it") == null }.forEach { put(db, "scope:$it", TeamSync.MAINTAINER) }
+            put(db, "scopes_written", "1")
+        }
     }
     /**
      * 4.9 departments: on a satellite the central may limit new articles, loads and moves to some
@@ -100,7 +111,8 @@ object TeamSyncSchema {
         fun s(key: String) = "(SELECT value FROM team_sync_settings WHERE key='$key')"
         val active = "${s("role")}='satellite' AND COALESCE(${s("applying")},'0')='0'"
         for (t in listOf("team_scope_item", "team_scope_category", "team_scope_load", "team_scope_locate")) db.execSQL("DROP TRIGGER IF EXISTS $t")
-        fun outside(category: String) = "COALESCE(${s("scope")},'')<>'' AND instr(char(10)||${s("scope")}||char(10), char(10)||$category||char(10))=0"
+        // 4.34: "Manutentore" alone is a maintainer of every category.
+        fun outside(category: String) = "COALESCE(${s("scope")},'') NOT IN ('','${TeamSync.MAINTAINER}') AND instr(char(10)||${s("scope")}||char(10), char(10)||$category||char(10))=0"
         val message = "Fuori dal tuo reparto: qui puoi solo prelevare. Per il resto chiedi al telefono centrale"
         db.execSQL("""CREATE TRIGGER IF NOT EXISTS team_scope_item BEFORE INSERT ON items
             WHEN $active AND ${inTeam("NEW.warehouse_id")} AND ${outside("NEW.category")}

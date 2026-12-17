@@ -258,9 +258,10 @@ class OperationsDb(private val stock:StockDb) {
         require(count[4]=="PENDING"){"Conteggio già gestito"}
         if(approve){
             val item=requireItem(wid,count[0].toLong())
-            require(item.quantity==count[1].toDouble()){"Giacenza cambiata dopo il conteggio; ripeti l'inventario"}
-            val delta=StockRules.difference(count[2].toDouble(),item.quantity)
-            if(delta!=0.0)changeStock(db,item.id,delta,"Inventario ciclico #$id · ${count[3]}",count[2].toDouble())
+            // 4.34: what moved after the count (a withdrawal, a team exchange) still counts on top of it, instead of voiding it.
+            val target=StockRules.difference(count[2].toDouble(),StockRules.difference(count[1].toDouble(),item.quantity)).coerceAtLeast(0.0)
+            val delta=StockRules.difference(target,item.quantity)
+            if(delta!=0.0)changeStock(db,item.id,delta,"Inventario ciclico #$id · ${count[3]}",target)
         }
         val status=if(approve)"APPLIED" else "CANCELLED"
         require(db.update("ops_counts",ContentValues().apply{put("status",status)},"id=? AND status='PENDING'",
@@ -283,8 +284,19 @@ class OperationsDb(private val stock:StockDb) {
         }
         require(from!=to && source==target){"Il trasferimento richiede due magazzini dello stesso profilo"}
     }
+    /**
+     * 4.34: on a satellite these transfers never reached the central. Between the team's sites a satellite moves stock
+     * with «Sposta in un'altra sede», which travels as an exit and an entry; to a site outside the team it does not move it.
+     */
+    private fun requireNotOnTeamSatellite(from:Long,to:Long) {
+        val db=stock.readableDatabase
+        if(TeamSyncSchema.setting(db,"role")!="satellite") return
+        val team=db.rawQuery("SELECT ${TeamSyncSchema.inTeam("$from")},${TeamSyncSchema.inTeam("$to")}",null).use { it.moveToFirst(); it.getInt(0)!=0 || it.getInt(1)!=0 }
+        require(!team){"Su un telefono della squadra si sposta tra le sedi con «Sposta in un'altra sede»: così lo vede anche il centrale"}
+    }
     fun requestTransfer(from:Long,to:Long,itemId:Long,amount:Double,actor:String):Long {
         ensureTransferWarehouses(from,to)
+        requireNotOnTeamSatellite(from,to)
         val item=requireItem(from,itemId)
         require(amount.isFinite() && amount>0.0 && amount<=item.quantity){"Giacenza insufficiente per il trasferimento"}
         return transaction {db->
@@ -306,6 +318,7 @@ class OperationsDb(private val stock:StockDb) {
         val from=fields[0].toLong();val to=fields[1].toLong();val itemId=fields[2].toLong()
         val qty=fields[3].toDouble();val current=fields[4]
         ensureTransferWarehouses(from,to)
+        if(action!="CANCEL")requireNotOnTeamSatellite(from,to)   // one already open can still be cancelled
         val original=requireItem(from,itemId)
         val next=when(action) {
             "SHIP" -> {require(current=="REQUESTED"){"Trasferimento già avviato"};changeStock(db,itemId,-qty,"Spedizione trasferimento #$id");"IN_TRANSIT"}
@@ -338,7 +351,13 @@ class OperationsDb(private val stock:StockDb) {
             }
             "CANCEL" -> {
                 require(current in listOf("REQUESTED","IN_TRANSIT")){"Trasferimento non annullabile"}
-                if(current=="IN_TRANSIT")changeStock(db,itemId,qty,"Rientro trasferimento annullato #$id")
+                if(current=="IN_TRANSIT") {
+                    // 4.34: what left this phone comes back, also outside its department (and the central accepts it as a return).
+                    val satellite=TeamSyncSchema.setting(db,"role")=="satellite"
+                    if(satellite)TeamSyncSchema.put(db,"returning","1")
+                    changeStock(db,itemId,qty,"Restituito: trasferimento annullato #$id")
+                    if(satellite)TeamSyncSchema.put(db,"returning","0")
+                }
                 "CANCELLED"
             }
             else -> throw IllegalArgumentException("Azione trasferimento non valida")

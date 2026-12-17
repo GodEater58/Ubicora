@@ -77,3 +77,8 @@ def test_workspace_with_nul_text_is_refused():
     body["data"]["warehouses"][0]["name"] = "Officina"
     command, payload, digest = prepare(json.dumps(body).encode())
     assert payload["warehouses"][0]["name"] == "Officina" and len(digest) == 64
+
+
+def test_only_the_roles_that_spend_see_prices():
+    import workspace
+    assert workspace.COST_ROLES == {"MANAGER", "PURCHASING"}

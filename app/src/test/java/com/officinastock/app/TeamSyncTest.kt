@@ -39,6 +39,8 @@ class TeamSyncTest {
     private fun state(): ByteArray = ByteArrayOutputStream().also { TeamSync(central).exportState(it) }.toByteArray()
     private fun changes(db: StockDb): ByteArray = ByteArrayOutputStream().also { TeamSync(db).exportChanges(it) }.toByteArray()
     private fun join(db: StockDb, letter: String): Long {
+        // 4.34: a new phone starts with «Solo prelievo»; these tests give it every permission, as before 4.34.
+        if (TeamSync(central).status().scopes[letter] == null) TeamSync(central).setScope(letter, emptyList(), maintainer = true)
         val p = db.createProfile("Mario", "5678")
         TeamSync(db).joinAsSatellite(p, ByteArrayInputStream(state()), pw, letter)
         return TeamSync(db).status().warehouseId!!
@@ -135,12 +137,12 @@ class TeamSyncTest {
         satellite.movement(satellite.items(wh).single().id, -8.0, "Prelievo grande")
         central.reconcileQuantity(central.items(warehouse).single().id, 5.0, "Conteggio fisico")
         val r = TeamSync(central).importChanges(ByteArrayInputStream(changes(satellite)))
+        // 4.34: the pieces left the shelf: the withdrawal is applied down to 0 and the central is told to count again.
         assertEquals(1, r.conflicts)
-        assertEquals(5.0, qty(central, warehouse, "Vite M8"), 0.0)
-        assertEquals(1, TeamSync(central).status().conflicts.size)
-        // The satellite realigns with the central at the next update.
+        assertEquals(0.0, qty(central, warehouse, "Vite M8"), 0.0)
+        assertTrue(TeamSync(central).status().conflicts.single().detail.contains("Ricontrolla l'inventario"))
         TeamSync(satellite).importState(ByteArrayInputStream(state()))
-        assertEquals(5.0, qty(satellite, wh, "Vite M8"), 0.0)
+        assertEquals(0.0, qty(satellite, wh, "Vite M8"), 0.0)
         assertEquals(0, TeamSync(satellite).status().pending)
     }
 
@@ -219,7 +221,7 @@ class TeamSyncTest {
         satellite.movement(vite, -1.0, "Prelievo")                     // withdrawals are free
         refused { satellite.movement(vite, 1.0, "Carico") }
         refused { satellite.assignItem(vite, null) }
-        TeamSync(satellite).returning { satellite.movement(vite, 1.0, "Annullato: prelievo") }   // undo is allowed
+        TeamSync(satellite).returning { satellite.movement(vite, 1.0, "Annullato: prelievo", system = true) }   // undo is allowed
         val r = TeamSync(central).importChanges(ByteArrayInputStream(changes(satellite)))
         assertEquals(0, r.conflicts)
         assertEquals(10.0, qty(central, warehouse, "Vite M8"), 0.0)    // -1 +1
@@ -239,9 +241,9 @@ class TeamSyncTest {
         TeamSync(satellite).importState(ByteArrayInputStream(state()))
         assertEquals(listOf("Meccanica"), TeamSync(satellite).status().scope)
         // Back to all departments.
-        TeamSync(central).setScope("B", emptyList())
+        TeamSync(central).setScope("B", emptyList(), maintainer = true)
         TeamSync(satellite).importState(ByteArrayInputStream(state()))
-        assertTrue(TeamSync(satellite).status().scope.isEmpty())
+        assertEquals(listOf(TeamSync.MAINTAINER), TeamSync(satellite).status().scope)   // 4.34: written down
     }
 
     @Test fun aBadArticleBecomesAConflictInsteadOfBlockingThePhone() {
@@ -545,7 +547,7 @@ class TeamSyncTest {
         val vite = satellite.items(wh).single().id                     // "Ricambi": outside the department
         satellite.movement(vite, -1.0, "Prelievo")
         // A satellite-written note is not proof: a "return" of 5 after taking 1 is a disguised load.
-        TeamSync(satellite).returning { satellite.movement(vite, 5.0, "Restituito: prelievo") }
+        TeamSync(satellite).returning { satellite.movement(vite, 5.0, "Restituito: prelievo", system = true) }
         val r = TeamSync(central).importChanges(ByteArrayInputStream(changes(satellite)))
         assertEquals(1, r.conflicts)
         assertEquals(9.0, qty(central, warehouse, "Vite M8"), 0.0)
@@ -564,7 +566,7 @@ class TeamSyncTest {
         val result = TeamSync(central).importChanges(ByteArrayInputStream(changes(satellite)))
         assertEquals(0, result.conflicts); assertEquals(7.0, qty(central, warehouse, "Vite M8"), 0.0)
         // Back to the whole warehouse: loading works again.
-        TeamSync(central).setScope("B", emptyList())
+        TeamSync(central).setScope("B", emptyList(), maintainer = true)
         TeamSync(satellite).importState(ByteArrayInputStream(state()))
         satellite.movement(vite, 1.0, "Carico")
         assertEquals(8.0, qty(satellite, wh, "Vite M8"), 0.0)
@@ -606,7 +608,7 @@ class TeamSyncTest {
     }
 
     @Test fun aChangeSentBackKeepsTheCardAndTellsTheMaintainerWhatToCorrect() {
-        TeamSync(central).setScope("B", emptyList())                        // maintainer of every category
+        TeamSync(central).setScope("B", emptyList(), maintainer = true)                        // maintainer of every category
         val wh = join(satellite, "B")
         val vite = satellite.items(wh).single()
         TeamSync(satellite).requestEdit(vite.id, TeamSync.card(vite.sku, "Vite M80", "Ricambi", 2.0, "pz", "", null, "", null))
@@ -636,14 +638,14 @@ class TeamSyncTest {
         assertFalse(TeamSync(satellite).status().maintainer)
         refused { TeamSync(satellite).detailsEdit(vite) }
         // Unchanged values are not a change.
-        TeamSync(central).setScope("B", emptyList())
+        TeamSync(central).setScope("B", emptyList(), maintainer = true)
         TeamSync(satellite).importState(ByteArrayInputStream(state()))
         val v = satellite.item(vite)!!
         refused { TeamSync(satellite).requestEdit(vite, TeamSync.card(v.sku, v.name, v.category, v.minimum, v.unit, v.note, v.unitCost, v.supplier, v.leadDays)) }
     }
 
     @Test fun theCentralChecksAgainAChangeFromAPhoneThatIsNoLongerAMaintainer() {
-        TeamSync(central).setScope("B", emptyList())
+        TeamSync(central).setScope("B", emptyList(), maintainer = true)
         val wh = join(satellite, "B")
         val vite = satellite.items(wh).single()
         TeamSync(satellite).requestEdit(vite.id, TeamSync.card(vite.sku, "Vite", "Ricambi", 2.0, "pz", "", null, "", null))
@@ -662,7 +664,7 @@ class TeamSyncTest {
         TeamSync(central).setScope("B", all)
         assertEquals(all, TeamSync(central).status().scopes["B"])
         TeamSync(central).setScope("B", all, maintainer = true)
-        assertNull(TeamSync(central).status().scopes["B"])                  // maintainer of everything, as before
+        assertEquals(listOf(TeamSync.MAINTAINER), TeamSync(central).status().scopes["B"])   // 4.34: maintainer of everything, written down
     }
 
     @Test fun aCodeChangeOnTheCentralNeverTakesAnotherArticlesCode() {
@@ -678,7 +680,7 @@ class TeamSyncTest {
     }
 
     @Test fun aMalformedCardChangeIsSentBackAndDoesNotBreakTheCentralScreen() {
-        TeamSync(central).setScope("B", emptyList())
+        TeamSync(central).setScope("B", emptyList(), maintainer = true)
         val wh = join(satellite, "B")
         val vite = satellite.items(wh).single()
         TeamSync(satellite).requestEdit(vite.id, TeamSync.card(vite.sku, vite.name, "Ricambi", 5.0, "pz", "", null, "", null))
@@ -727,7 +729,7 @@ class TeamSyncTest {
     }
 
     @Test fun aBackupKeepsTheCardChangesNotYetSentAndForgetsTheOtherPhonesLoans() {
-        TeamSync(central).setScope("B", emptyList())
+        TeamSync(central).setScope("B", emptyList(), maintainer = true)
         val wh = join(satellite, "B")
         val vite = satellite.items(wh).single()
         TeamSync(satellite).requestEdit(vite.id, TeamSync.card(vite.sku, "Vite M8 inox", "Ricambi", 2.0, "pz", "", null, "", null))
@@ -815,7 +817,7 @@ class TeamSyncTest {
     }
 
     /** 4.25: a transfer between sites arrives whole or not at all (no pieces created out of nothing). */
-    @Test fun aTransferWhoseExitIsRefusedDoesNotAddTheEntry() {
+    @Test fun aTransferBeyondTheStockOfTheOtherSiteArrivesAndIsReported() {
         val second = central.createWarehouse(central.profiles().single().id, "Secondaria", "Padova")
         val vite = central.items(warehouse).single().id
         central.transferToSite(vite, second, 3.0, createMissing = true)        // main 7, second 3
@@ -825,8 +827,10 @@ class TeamSyncTest {
         satellite.transferToSite(satellite.items(secondB).single().id, whB, 2.0, createMissing = false)
         central.movement(central.items(second).single().id, -2.0, "Prelievo")  // meanwhile: only 1 left there
         val result = TeamSync(central).importChanges(ByteArrayInputStream(changes(satellite)))
-        assertEquals(0, result.movements); assertEquals(2, result.conflicts)
-        assertEquals(7.0, qty(central, warehouse, "Vite M8"), 0.0)             // the entry did not create 2 pieces
-        assertEquals(1.0, qty(central, second, "Vite M8"), 0.0)
+        // 4.34: the 2 pieces really moved: the exit stops at 0 (to count again there), the entry arrives.
+        assertEquals(2, result.movements); assertEquals(1, result.conflicts)
+        assertEquals(9.0, qty(central, warehouse, "Vite M8"), 0.0)
+        assertEquals(0.0, qty(central, second, "Vite M8"), 0.0)
+        assertTrue(TeamSync(central).status().conflicts.single().detail.contains("Ricontrolla l'inventario"))
     }
 }

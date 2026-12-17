@@ -140,7 +140,7 @@ class DatabaseAuditTest {
         db.movement(id,-1.0,"Prelievo rapido")
         assertEquals(9.0,db.item(id)!!.quantity,0.0)
         // What the "Annulla" bar does: the opposite movement, never a deletion.
-        db.movement(id,1.0,"Annullato: Prelievo 1 pz · Vite")
+        db.movement(id,1.0,"Annullato: Prelievo 1 pz · Vite",system=true)
         assertEquals(10.0,db.item(id)!!.quantity,0.0)
         val notes=db.movements(warehouse).filter{it.itemId==id}.map{it.note}
         assertTrue(notes.contains("Prelievo rapido"))
@@ -149,7 +149,7 @@ class DatabaseAuditTest {
         val other=item(0.0)
         db.movement(other,1.0,"Carico rapido")
         db.movement(other,-1.0,"Prelievo")
-        rejects { db.movement(other,-1.0,"Annullato: Carico 1 pz · Vite") }
+        rejects { db.movement(other,-1.0,"Annullato: Carico 1 pz · Vite",system=true) }
         assertEquals(0.0,db.item(other)!!.quantity,0.0)
     }
     @Test fun csvExportAndImportKeepShelfLevelAndPosition(){

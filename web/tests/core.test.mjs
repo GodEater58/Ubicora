@@ -323,3 +323,17 @@ test('4.31 teamDecrypt interrompe la decompressione oltre il limite',async()=>{
  await assert.rejects(()=>teamDecrypt(file,'squadra-2026',1000),/troppo grande dopo la decompressione/);
  assert.equal((await teamDecrypt(file,'squadra-2026')).a.length,5000);
 });
+test('4.34 un nuovo articolo con lo stesso codice in altre maiuscole è rifiutato',()=>{
+ let s=demo();const wid=s.warehouses[0].id;
+ s=apply(s,{type:'item',warehouseId:wid,sku:'abc-1',name:'Vite',quantity:1,minimum:0,unit:'pz'});
+ assert.throws(()=>apply(s,{type:'item',warehouseId:wid,sku:'ABC-1',name:'Dado',quantity:1,minimum:0,unit:'pz'}),/Codice articolo già presente/);
+});
+test('4.34 ordini ricevuti a rate decimali si chiudono sempre',()=>{
+ for(let n=0;n<500;n++){
+  let s=demo(),id=s.items[1].id;const total=Math.round((1+Math.random()*20)*10)/10;
+  s=apply(s,{type:'order',id,quantity:total,price:1});const o=s.orders[0].id;s=apply(s,{type:'advance',id:o});s=apply(s,{type:'advance',id:o});
+  while(s.orders[0].status==='ORDERED'){const left=s.orders[0].quantity-s.orders[0].received;const part=Math.min(Math.round(left*1e6)/1e6,[0.1,0.2,0.3][n%3]);   // what a person types
+   s=apply(s,{type:'receive',id:o,quantity:part});}
+  assert.equal(s.orders[0].status,'RECEIVED');assert.equal(s.orders[0].received,total);
+ }
+});

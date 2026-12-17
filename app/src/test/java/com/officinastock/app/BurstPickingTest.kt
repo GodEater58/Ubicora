@@ -124,7 +124,10 @@ class BurstPickingTest {
         model.skipPick(dado.id); assertTrue(model.ui.pickList.single { it.itemId == dado.id }.skipped)
         model.confirmPick(dado.id); awaitIdle()
         assertEquals(0.0, model.ui.items.single { it.id == dado.id }.quantity, 0.0)
-        assertTrue(model.ui.pickList.isEmpty())
+        // 4.34: the 6 the shelf did not have stay in the list, put off to the end.
+        assertEquals(6.0, model.ui.pickList.single { it.itemId == dado.id }.quantity, 0.0)
+        assertTrue(model.ui.message!!.contains("ne mancano 6"))
+        model.removeFromPickList(dado.id); assertTrue(model.ui.pickList.isEmpty())
 
         // Nothing left: the list keeps the line and says why.
         model.addToPickList(dado.id); model.confirmPick(dado.id); awaitIdle()

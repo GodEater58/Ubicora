@@ -66,6 +66,16 @@ object StockRules {
         return java.math.BigDecimal.valueOf(a).subtract(java.math.BigDecimal.valueOf(b)).toDouble()
     }
     fun sku(value: String) = value.trim().uppercase(java.util.Locale.ROOT)
+    /** 4.34: the beginnings of the notes the app writes itself and reads back (consumption, transfers, returns). */
+    private val SYSTEM_NOTES = listOf("Annullato", "Assegnato a ", "Trasferito a ", "Trasferito da ", "Restituito", "Spedizione trasferimento",
+        "Ricezione trasferimento", "Inventario ciclico", "Rettifica inventario", "Allineamento dal centrale",
+        "Consumo prenotazione", "Carico iniziale")
+    /** 4.34: a note typed by a person never reads as one of the app's own: it would change what the movement counts as. */
+    fun userNote(note: String): String {
+        val text = note.trim()
+        val core = text.replace(Regex("^[A-Za-z] · "), "")
+        return if (SYSTEM_NOTES.any { core.startsWith(it, ignoreCase = true) }) "Nota: $text" else text
+    }
     fun validQuantity(value: Double): Boolean = value.isFinite() && value >= 0.0
     fun applyDelta(current: Double, delta: Double): Double {
         require(current.isFinite() && current >= 0.0 && delta.isFinite()) { "Quantità non valida" }
@@ -139,6 +149,14 @@ object ArticleCodes {
     fun resolve(target: LocationTarget, placements: List<Placement>): Placement? =
         if (target.uid != null) placements.firstOrNull { it.uid.equals(target.uid, ignoreCase = true) }
         else placements.firstOrNull { it.id == target.placementId }
+    /** 4.34: a code the scanner can read back (the same characters [parseScan] accepts), at most 40 long. */
+    fun scannableSku(sku: String) = Regex("^[A-Z0-9][A-Z0-9._/-]{0,39}$").matches(sku)
+    /**
+     * 4.34: the article a scanned code points to. The exact code first; otherwise the only one with that code in
+     * other capitals (older versions allowed both «abc-1» and «ABC-1»: then none, rather than the wrong one).
+     */
+    fun findBySku(items: List<StockItem>, sku: String): StockItem? =
+        items.firstOrNull { it.sku == sku } ?: items.filter { it.sku.equals(sku, ignoreCase = true) }.singleOrNull()
     /** Accetta i QR generati dall'app e, per compatibilità, i vecchi QR con solo codice. */
     fun parseScan(raw: String): ScanTarget? {
         val input=raw.trim().uppercase(java.util.Locale.ROOT)

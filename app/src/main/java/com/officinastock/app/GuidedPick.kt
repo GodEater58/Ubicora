@@ -20,7 +20,18 @@ import androidx.compose.ui.unit.sp
 data class PickLine(val itemId: Long, val quantity: Double, val skipped: Boolean = false, val done: Boolean = false)
 data class PickStop(val line: PickLine, val item: StockItem, val place: Placement?)
 /** A list where everything has been taken is over. */
-object PickLists { fun finished(lines: List<PickLine>): List<PickLine> = if (lines.none { !it.done }) emptyList() else lines }
+object PickLists {
+    fun finished(lines: List<PickLine>): List<PickLine> = if (lines.none { !it.done }) emptyList() else lines
+    /**
+     * 4.34: after taking [taken] of [line]. All of it: the line is done. Less (the shelf had fewer): what is missing
+     * stays in the list, put off to the end, instead of disappearing.
+     */
+    fun taken(lines: List<PickLine>, line: PickLine, taken: Double): List<PickLine> {
+        val rest = StockRules.difference(line.quantity, taken)
+        val after = if (rest > StockRules.QUANTITY_EPSILON) line.copy(quantity = rest, skipped = true, done = false) else line.copy(done = true, skipped = false)
+        return finished(lines.filter { it.itemId != line.itemId } + after)
+    }
+}
 /** What the map draws: structures already visited, the one to reach and where the walk comes from. */
 data class PickGuide(val done: Set<Long> = emptySet(), val next: Placement? = null, val from: Placement? = null)
 

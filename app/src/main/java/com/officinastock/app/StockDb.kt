@@ -28,7 +28,8 @@ class StockDb(context: Context, name: String = "officina_stock_native4.db"): SQL
             val old = db.rawQuery("SELECT quantity FROM items WHERE id=?", arrayOf(itemId.toString())).use {
                 require(it.moveToFirst()) { "Articolo non trovato" }; it.getDouble(0) }
             val next = counted ?: StockRules.applyDelta(old, delta)
-            StockPlanningDb.assertUnreservedStock(db, itemId, next)
+            // 4.34: a count says what is on the shelf: it is recorded even below the open reservations.
+            if (counted == null) StockPlanningDb.assertUnreservedStock(db, itemId, next)
             StockTraceDb.assertPhysicalFloor(db, itemId, next)
             require(db.update("items", ContentValues().apply { put("quantity", next) }, "id=?", arrayOf(itemId.toString())) == 1) { "Movimento non applicato" }
             db.insertOrThrow("movements", null, ContentValues().apply {
@@ -381,7 +382,11 @@ class StockDb(context: Context, name: String = "officina_stock_native4.db"): SQL
             }
             // ON DELETE CASCADE would drop open orders/transfers silently: stock already shipped would never come back.
             require(!hasOpenWork(db,itemId)) {
-                "Impossibile eliminare l'articolo: completa o annulla prima acquisti, conteggi, trasferimenti e manutenzioni aperti."
+                "Impossibile eliminare l'articolo: completa o annulla prima acquisti, conteggi, trasferimenti, manutenzioni e prenotazioni aperti."
+            }
+            // 4.34: lots and serial numbers still in stock are traceability records: they are not dropped in silence.
+            require(StockTraceDb.trackedStock(db,itemId)<=0.0000001) {
+                "Impossibile eliminare l'articolo: ha ancora lotti o seriali in giacenza. Scaricali prima."
             }
             db.delete("demo_assets","entity_type='items' AND entity_id=?",arrayOf(itemId.toString()))
             db.delete("items","id=? AND warehouse_id=?",arrayOf(itemId.toString(),warehouseId.toString()))
@@ -398,7 +403,8 @@ class StockDb(context: Context, name: String = "officina_stock_native4.db"): SQL
             OR EXISTS(SELECT 1 FROM ops_maintenance WHERE item_id=? AND status='OPEN')
             OR EXISTS(SELECT 1 FROM loans WHERE item_id=? AND returned_at IS NULL)
             OR EXISTS(SELECT 1 FROM team_loans t JOIN items i ON i.uid=t.item_uid WHERE i.id=?)
-        )""",Array(6){itemId.toString()}   // 4.24.1: also a tool lent from another phone of the team
+            OR EXISTS(SELECT 1 FROM stock_reservations WHERE item_id=? AND status='ACTIVE')
+        )""",Array(7){itemId.toString()}   // 4.24.1: also a tool lent from another phone of the team; 4.34: open reservations
     ).use { cursor -> cursor.moveToFirst() && cursor.getInt(0)!=0 }
     /** Deletes stored article photos (call only after the rows are gone). */
     fun deletePhotoFiles(names: Collection<String>) = names.forEach { PhotoFiles.delete(appContext,it) }
@@ -527,10 +533,11 @@ class StockDb(context: Context, name: String = "officina_stock_native4.db"): SQL
                 }
             }
             // 4.21: the code can change too (the QR label must then be printed again); never onto another article's code.
-            val newSku=sku?.trim()?.takeIf { it!=original.sku }
+            // 4.34: written as the scanner reads it (capitals, letters, digits and . _ / -), and unique whatever the case.
+            val newSku=sku?.trim()?.takeIf { it!=original.sku }?.uppercase(java.util.Locale.ROOT)
             if(newSku!=null) {
-                require(newSku.length in 1..40 && newSku.none { it.isISOControl() }) { "Codice articolo: da 1 a 40 caratteri" }
-                require(db.rawQuery("SELECT 1 FROM items WHERE warehouse_id=? AND sku=? AND id<>?",
+                require(ArticleCodes.scannableSku(newSku)) { "Codice articolo: da 1 a 40 tra lettere, cifre e . _ / - (lo scanner legge solo questi)" }
+                require(db.rawQuery("SELECT 1 FROM items WHERE warehouse_id=? AND UPPER(sku)=? AND id<>?",
                     arrayOf(warehouseId.toString(),newSku,itemId.toString())).use { !it.moveToFirst() }) { "Il codice $newSku è già di un altro articolo" }
             }
             val values=ContentValues().apply {
@@ -600,6 +607,7 @@ class StockDb(context: Context, name: String = "officina_stock_native4.db"): SQL
              AND m.note NOT LIKE 'Spedizione trasferimento %' AND m.note NOT LIKE '_ · Spedizione trasferimento %'
              AND m.note NOT LIKE 'Inventario ciclico %' AND m.note NOT LIKE '_ · Inventario ciclico %'
              AND m.note NOT LIKE 'Rettifica inventario:%' AND m.note NOT LIKE '_ · Rettifica inventario:%'
+             AND m.note NOT LIKE 'Allineamento dal centrale%'
              GROUP BY m.item_id HAVING SUM(-m.delta)>0""",
             arrayOf(since7.toString(),since30.toString(),warehouseId.toString(),since90.toString())
         ).use{c -> buildList {while(c.moveToNext()) add(ItemUsage(c.getLong(0),c.getDouble(1),c.getDouble(2),c.getDouble(3)))}}
@@ -616,19 +624,40 @@ class StockDb(context: Context, name: String = "officina_stock_native4.db"): SQL
     }
     private fun adjust(db: SQLiteDatabase, itemId: Long, delta: Double, note: String, counted: Double? = null) =
         changeStock(db, itemId, delta, note, counted = counted)
-    /** Stock change received from another phone: same checks as a local movement, original date kept. */
-    internal fun applyTeamMovement(db: SQLiteDatabase, itemId: Long, delta: Double, note: String, at: Long) {
+    /**
+     * Stock change received from another phone, original date kept. A load has the same checks as a local one.
+     * 4.34: a withdrawal already happened on the shelf, so reservations, lots and a lower count here never refuse
+     * it (before, it was refused and the satellite quietly got its pieces back). Returns what the central must
+     * check by hand, or null.
+     */
+    internal fun applyTeamMovement(db: SQLiteDatabase, itemId: Long, delta: Double, note: String, at: Long): String? {
         require(delta.isFinite() && delta != 0.0) { "quantità nulla" }
-        changeStock(db, itemId, delta, note.ifBlank { "Sincronizzazione" }, at)
+        if (delta > 0) { changeStock(db, itemId, delta, note.ifBlank { "Sincronizzazione" }, at); return null }
+        val old = db.rawQuery("SELECT quantity FROM items WHERE id=?", arrayOf(itemId.toString())).use {
+            require(it.moveToFirst()) { "Articolo non trovato" }; it.getDouble(0) }
+        val wanted = StockRules.difference(old, -delta)
+        val next = wanted.coerceAtLeast(0.0)
+        require(db.update("items", ContentValues().apply { put("quantity", next) }, "id=?", arrayOf(itemId.toString())) == 1) { "Movimento non applicato" }
+        recordTeamMovement(db, itemId, StockRules.difference(next, old), note.ifBlank { "Sincronizzazione" }, at)
+        val reserved = StockPlanningDb.reserved(db, itemId)
+        val traced = StockTraceDb.trackedStock(db, itemId)
+        return when {
+            wanted < -StockRules.QUANTITY_EPSILON -> "qui ne risultavano meno: giacenza portata a 0, mancano ${StockRules.difference(0.0, wanted)}. Ricontrolla l'inventario"
+            next + 0.0000001 < reserved -> "prelievo applicato, ma ora la giacenza è sotto le prenotazioni aperte: rivedile"
+            next + 0.0000001 < traced -> "prelievo applicato su materiale tracciato: scarica qui il lotto o il seriale"
+            else -> null
+        }
     }
     internal fun recordTeamMovement(db: SQLiteDatabase, itemId: Long, delta: Double, note: String, at: Long) {
         db.insertOrThrow("movements",null,ContentValues().apply {
             put("item_id",itemId);put("delta",delta);put("note",note.ifBlank{"Sincronizzazione"});put("created_at",at.coerceIn(0L,4102444800000L))
         })
     }
-    fun movement(itemId: Long, delta: Double, note: String) {
+    /** [system]: the note is one of the app's own (the undo's «Annullato: …»); otherwise a typed note never looks like one. */
+    fun movement(itemId: Long, delta: Double, note: String, system: Boolean = false) {
         require(delta.isFinite() && delta != 0.0) { "Inserisci una quantità diversa da zero" }
-        writableDatabase.apply { beginTransaction();try { adjust(this,itemId,delta,note.ifBlank { if(delta>0) "Carico" else "Prelievo" });setTransactionSuccessful() } finally { endTransaction() } }
+        val text = if (system) note else StockRules.userNote(note)
+        writableDatabase.apply { beginTransaction();try { adjust(this,itemId,delta,text.ifBlank { if(delta>0) "Carico" else "Prelievo" });setTransactionSuccessful() } finally { endTransaction() } }
     }
     /**
      * 4.19: moves [quantity] of an article to another site of the same company, as two movements in
@@ -1269,8 +1298,10 @@ class StockDb(context: Context, name: String = "officina_stock_native4.db"): SQL
         val labels=placements(warehouseId).associateBy{it.id}
         return buildString {
             appendLine("\uFEFF$header")
-            for(it in items(warehouseId)) appendLine(listOf(it.sku,it.name,it.category,it.quantity.toString(),it.minimum.toString(),it.unit,
-                labels[it.placementId]?.label ?: "",it.note,it.unitCost?.toString() ?: "",it.supplier,it.leadDays?.toString() ?: "",
+            // 4.34: plain decimals (10000000, 0.0001): Java's 1.0E7 is refused by the Web import.
+            fun number(v: Double) = java.math.BigDecimal.valueOf(v).stripTrailingZeros().toPlainString()
+            for(it in items(warehouseId)) appendLine(listOf(it.sku,it.name,it.category,number(it.quantity),number(it.minimum),it.unit,
+                labels[it.placementId]?.label ?: "",it.note,it.unitCost?.let(::number) ?: "",it.supplier,it.leadDays?.toString() ?: "",
                 it.shelfLevel?.toString() ?: "",it.shelfSlot?.toString() ?: "").joinToString(";"){v->field(v)})
         }
     }

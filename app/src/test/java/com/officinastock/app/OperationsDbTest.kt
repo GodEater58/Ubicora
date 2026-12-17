@@ -74,10 +74,10 @@ class OperationsDbTest {
         val id=ops.requestCount(source,item,12.0,"Conteggio mensile","Manager")
         assertEquals(20.0,db.item(item)!!.quantity,0.0)
         db.movement(item,-1.0,"Consumo")
-        rejects{ops.finishCount(source,id,true,"Manager")}
-        assertEquals(19.0,db.item(item)!!.quantity,0.0)
-        assertEquals("PENDING",ops.counts(source).single().status)
-        ops.finishCount(source,id,false,"Manager")
+        // 4.34: what moved after the count still counts on top of it (12 counted, 1 taken since).
+        ops.finishCount(source,id,true,"Manager")
+        assertEquals(11.0,db.item(item)!!.quantity,0.0)
+        rejects{ops.finishCount(source,id,false,"Manager")}
         val next=ops.requestCount(source,item,12.0,"Nuovo conteggio","Manager")
         ops.finishCount(source,next,true,"Manager")
         assertEquals(12.0,db.item(item)!!.quantity,0.0)
