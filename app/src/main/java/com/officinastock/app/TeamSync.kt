@@ -50,13 +50,17 @@ class TeamSync(private val stock: StockDb) {
         /**
          * 4.21: a maintainer with a department travels as "Manutentore" plus his categories. Like
          * [PICK_ONLY] it matches no category, so an older app sees an ordinary department.
-         * A satellite with no line at all is a maintainer of every category, as before.
+         * 4.34: "Manutentore" alone is a maintainer of every category; a satellite with no line at all
+         * (just joined, nothing assigned yet) can only withdraw, until the central gives it a role.
          */
         const val MAINTAINER = "Manutentore"
         /** 4.21: what a maintainer can change on an article card, in the order shown. */
         val EDIT_FIELDS = linkedMapOf("sku" to "Codice", "name" to "Nome", "category" to "Categoria", "minimum" to "Scorta minima",
             "unit" to "Unità", "note" to "Descrizione", "cost" to "Costo unitario", "supplier" to "Fornitore", "lead" to "Giorni di consegna")
-        fun isMaintainer(scope: Collection<String>) = scope.isEmpty() || MAINTAINER in scope
+        fun isMaintainer(scope: Collection<String>) = MAINTAINER in scope
+        /** 4.34: true when a phone with [scope] may create, load and move articles of [category]. */
+        fun allows(scope: Collection<String>, category: String): Boolean =
+            scope.isNotEmpty() && PICK_ONLY !in scope && department(scope).let { it.isEmpty() || category in it }
         /** The categories of a department, without the role marks (empty = every category). */
         fun department(scope: Collection<String>) = scope.filter { it != MAINTAINER && it != PICK_ONLY }
         /** An article card as it travels in a change request. */
@@ -78,7 +82,8 @@ class TeamSync(private val stock: StockDb) {
          */
         private const val MAX_SEQ_AHEAD_MS = 30L * 86_400_000L
         /** 4.31: confirmed changes stay in the satellite's outbox this long, to be sent again if the central goes back to an older archive. */
-        private const val RETAIN_CONFIRMED_MS = 30L * 86_400_000L
+        // 4.34: 400 days instead of 30, so a central restored from an older backup still gets them (the rows are tiny).
+        private const val RETAIN_CONFIRMED_MS = 400L * 86_400_000L
         private fun secretHash(device: String, secret: String): String =
             java.security.MessageDigest.getInstance("SHA-256").digest("$device:$secret".toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
         private fun secretMatches(device: String, secret: String, hash: String) =
@@ -394,7 +399,7 @@ class TeamSync(private val stock: StockDb) {
         val sql = db
         sql.beginTransaction()
         try {
-            sql.delete("team_sync_settings", "key NOT IN ('device_uid','peer_secret')", null)   // 4.31: the secret stays with the identity
+            sql.delete("team_sync_settings", "key NOT IN ('device_uid','peer_secret','scopes_written')", null)   // 4.31: the secret stays with the identity
             for (t in listOf("team_sync_outbox", "team_sync_peers", "team_sync_conflicts", "team_loans", "team_edits")) sql.delete(t, null, null)
             sql.setTransactionSuccessful()
         } finally { sql.endTransaction() }
@@ -445,7 +450,9 @@ class TeamSync(private val stock: StockDb) {
         val all = ArticleCodes.categoryPrefixes.keys
         val chosen = all.filter { it in categories }
         when {
-            chosen.isEmpty() || (maintainer && chosen.size == all.size) -> db.delete("team_sync_settings", "key=?", arrayOf("scope:$letter"))
+            // 4.34: no line means "nothing assigned yet" (only withdraw): every role is written down.
+            maintainer && (chosen.isEmpty() || chosen.size == all.size) -> TeamSyncSchema.put(db, "scope:$letter", MAINTAINER)
+            chosen.isEmpty() -> TeamSyncSchema.put(db, "scope:$letter", PICK_ONLY)
             maintainer -> TeamSyncSchema.put(db, "scope:$letter", (listOf(MAINTAINER) + chosen).joinToString("\n"))
             else -> TeamSyncSchema.put(db, "scope:$letter", chosen.joinToString("\n"))
         }
@@ -792,6 +799,14 @@ class TeamSync(private val stock: StockDb) {
                 .put("reason", c.getString(3)).put("decided_at", c.getLong(4)))
         }
         state.put("edit_reviews", reviews)
+        // 4.34: the satellites' changes the central did not apply (each satellite reads its own and shows them).
+        val refused = JSONArray()
+        read.rawQuery("SELECT id,letter,item,detail,created_at FROM team_sync_conflicts WHERE notify='1' AND created_at>? ORDER BY id DESC LIMIT 500",
+            arrayOf((System.currentTimeMillis() - 60 * 86_400_000L).toString())).use { c ->
+            while (c.moveToNext()) refused.put(JSONObject().put("id", c.getLong(0)).put("letter", c.getString(1)).put("item", c.getString(2))
+                .put("detail", c.getString(3)).put("at", c.getLong(4)))
+        }
+        state.put("refused", refused)
         write(out, state)
         TeamSyncSchema.put(db, "last_sync", System.currentTimeMillis().toString())
     }
@@ -821,6 +836,9 @@ class TeamSync(private val stock: StockDb) {
             if (known == null) sql.insertOrThrow("team_sync_peers", null, ContentValues().apply {
                 put("device_uid", device); put("letter", letter); newHash?.let { put("secret_hash", it) } })
             else if (known.first != letter) {
+                // 4.34: what it took under its old letter still counts for its returns (see withdrawnBy).
+                val former = lines(setting("former_letters:$device")) + "${known.first}|${System.currentTimeMillis()}"
+                TeamSyncSchema.put(sql, "former_letters:$device", former.takeLast(25).joinToString("\n"))
                 sql.update("team_sync_peers", ContentValues().apply { put("letter", letter); newHash?.let { put("secret_hash", it) } }, "device_uid=?", arrayOf(device))
                 moveScope(sql, known.first, letter)
             } else if (newHash != null) sql.update("team_sync_peers", ContentValues().apply { put("secret_hash", newHash) }, "device_uid=?", arrayOf(device))
@@ -829,11 +847,14 @@ class TeamSync(private val stock: StockDb) {
             val maxSeq = System.currentTimeMillis() + MAX_SEQ_AHEAD_MS
             // 4.15: movements applied from this file belong to that satellite (rolled back with the transaction on failure).
             TeamSyncSchema.put(sql, "actor", letter)
-            val scope = setting("scope:$letter")?.let { lines(it).toSet() }
+            // 4.34: what was not applied goes back to that satellite with the next update, so it knows.
+            fun refuse(item: String, detail: String) = conflict(sql, letter, item, detail, notify = true)
+            // 4.34: a satellite the central has not given a role yet can only withdraw.
+            val scope = setting("scope:$letter")?.let { lines(it).toSet() }?.takeIf { it.isNotEmpty() } ?: setOf(PICK_ONLY)
             val ids = teamIds()
             val siteOf = extraSites().entries.associate { it.value to it.key } + (setting("warehouse_uid").orEmpty() to warehouseId)
-            fun outside(itemId: Long?): Boolean = scope != null && itemId != null &&
-                sql.rawQuery("SELECT category FROM items WHERE id=?", arrayOf(itemId.toString())).use { it.moveToFirst() && it.getString(0) !in scope }
+            fun outside(itemId: Long?): Boolean = itemId != null &&
+                sql.rawQuery("SELECT category FROM items WHERE id=?", arrayOf(itemId.toString())).use { it.moveToFirst() && !allows(scope, it.getString(0)) }
             val events = changes.getJSONArray("events")
             require(events.length() <= MAX_EVENTS) { "File troppo grande" }
             var articles = 0; var moves = 0; var locations = 0; var skipped = 0; var conflicts = 0
@@ -844,8 +865,8 @@ class TeamSync(private val stock: StockDb) {
                 // 4.31: an event that cannot even be read is noted and skipped, never a reason to refuse the whole file.
                 val e = events.optJSONObject(i)
                 val seq = e?.optLong("seq", -1L) ?: -1L
-                if (e == null || seq <= 0L || !e.has("kind")) { conflict(sql, letter, "Modifica n. ${i + 1}", "modifica illeggibile nel file: ignorata"); conflicts++; continue }
-                if (seq > maxSeq) { conflict(sql, letter, "Modifica n. $seq", "numero di modifica non plausibile: ignorata"); conflicts++; continue }
+                if (e == null || seq <= 0L || !e.has("kind")) { refuse("Modifica n. ${i + 1}", "modifica illeggibile nel file: ignorata"); conflicts++; continue }
+                if (seq > maxSeq) { refuse("Modifica n. $seq", "numero di modifica non plausibile: ignorata"); conflicts++; continue }
                 newest = maxOf(newest, seq)
                 if (seq <= processed) { skipped++; continue }
                 try {
@@ -854,8 +875,8 @@ class TeamSync(private val stock: StockDb) {
                 when (e.getString("kind")) {
                     "ITEM" -> {
                         val o = e.getJSONObject("item")
-                        if (scope != null && o.getString("category") !in scope) {
-                            conflict(sql, letter, "${o.getString("sku")} · ${o.getString("name")}",
+                        if (!allows(scope, o.getString("category"))) {
+                            refuse("${o.getString("sku")} · ${o.getString("name")}",
                                 "articolo non creato: la categoria ${o.getString("category")} non è del reparto $letter"); conflicts++
                         } else {
                             // A bad article (e.g. a code already taken) must not block every later file of this phone.
@@ -865,7 +886,7 @@ class TeamSync(private val stock: StockDb) {
                                 if (insertArticle(sql, site, e)) site else null
                             }
                             inserted.onSuccess { if (it != null) { articles++; receivePhoto(sql, it, o.getString("uid"), e.optString("photo"), changes.optJSONObject("photos")) } else skipped++ }.onFailure {
-                                conflict(sql, letter, "${o.optString("sku")} · ${o.optString("name")}",
+                                refuse("${o.optString("sku")} · ${o.optString("name")}",
                                     "articolo non creato: ${it.message ?: "dati non validi"}"); conflicts++
                             }
                         }
@@ -874,26 +895,31 @@ class TeamSync(private val stock: StockDb) {
                         val itemId = teamItem(sql, ids, e.getString("item"))?.first
                         val note = "$letter · " + e.getString("note").take(240)
                         val raw = e.getString("note")
+                        var warning: String? = null
                         val entry = raw.startsWith("Trasferito da ")
                         val failure = if (entry && transferOutFailed) "l'uscita dall'altra sede non è stata applicata"
                             else if (itemId == null) "articolo sconosciuto"
                             else if (e.getDouble("delta") > 0 && outside(itemId) && !raw.startsWith("Annullato") &&
                                 !raw.startsWith("Restituito")) "carico fuori dal reparto $letter"
                             // The note is written by the satellite: a return outside its department may only give back what it took.
-                            else if (e.getDouble("delta") > 0 && outside(itemId) && e.getDouble("delta") > withdrawnBy(sql, letter, itemId!!) + 1e-9)
+                            else if (e.getDouble("delta") > 0 && outside(itemId) && e.getDouble("delta") > withdrawnBy(sql, letter, device, itemId!!) + 1e-9)
                                 "reso fuori reparto superiore a quanto prelevato da $letter"
                             else runCatching {
-                            stock.applyTeamMovement(sql, itemId, e.getDouble("delta"), note, e.getLong("at"))
+                            warning = stock.applyTeamMovement(sql, itemId, e.getDouble("delta"), note, e.getLong("at"))
                         }.exceptionOrNull()?.let { it.message ?: "movimento non applicabile" }
-                        if (failure == null) moves++ else {
-                            conflict(sql, letter, itemLabel(sql, itemId, e.getString("item")),
+                        if (failure == null) {
+                            moves++
+                            warning?.let { conflict(sql, letter, itemLabel(sql, itemId, e.getString("item")),
+                                "${signed(e.getDouble("delta"))} «${e.getString("note").take(80)}»: $it"); conflicts++ }
+                        } else {
+                            refuse(itemLabel(sql, itemId, e.getString("item")),
                                 "${signed(e.getDouble("delta"))} «${e.getString("note").take(80)}» non applicato: $failure"); conflicts++
                             // The entry was refused after its exit went through: the exit is put back.
                             if (entry) transferOut?.let { (outItem, outDelta) -> runCatching {
                                 stock.applyTeamMovement(sql, outItem, -outDelta, "$letter · Annullato: trasferimento non arrivato", System.currentTimeMillis()) }
                                 .onFailure {
                                     // Without this the exit stays applied and the source site silently loses stock.
-                                    conflict(sql, letter, itemLabel(sql, outItem, e.getString("item")),
+                                    refuse(itemLabel(sql, outItem, e.getString("item")),
                                         "uscita del trasferimento non ripristinata: ${it.message ?: "errore"}"); conflicts++
                                 } }
                         }
@@ -912,15 +938,15 @@ class TeamSync(private val stock: StockDb) {
                                 e.optInt("slot").takeIf { e.has("slot") && !e.isNull("slot") })
                         }.exceptionOrNull()?.let { it.message ?: "ubicazione non applicabile" }
                         if (failure == null) locations++ else {
-                            conflict(sql, letter, itemLabel(sql, itemId, e.getString("item")), "spostamento non applicato: $failure"); conflicts++
+                            refuse(itemLabel(sql, itemId, e.getString("item")), "spostamento non applicato: $failure"); conflicts++
                         }
                     }
                     "SKIP" -> skipped++
-                    else -> { conflict(sql, letter, "Modifica n. $seq", "tipo di modifica sconosciuto (${e.optString("kind").take(20)}): ignorata, aggiorna l'app del centrale"); conflicts++ }
+                    else -> { refuse("Modifica n. $seq", "tipo di modifica sconosciuto (${e.optString("kind").take(20)}): ignorata, aggiorna l'app del centrale"); conflicts++ }
                 }
                 } catch (ex: Exception) {
                     // 4.31: a malformed event (bad field, unreadable article) becomes a conflict and the numbering moves on.
-                    conflict(sql, letter, "Modifica n. $seq", "modifica non valida: ${ex.message ?: "dati non leggibili"}"); conflicts++
+                    refuse("Modifica n. $seq", "modifica non valida: ${ex.message ?: "dati non leggibili"}"); conflicts++
                 }
                 processed = maxOf(processed, seq)   // a file out of order never moves the mark back
             }
@@ -942,7 +968,7 @@ class TeamSync(private val stock: StockDb) {
                     // 4.31: one malformed card change is noted, the others (and the movements above) still count.
                     runCatching { receiveEdit(sql, letter, scope, ids, list.getJSONObject(i)) }
                         .onSuccess { if (it) edits++ }
-                        .onFailure { conflict(sql, letter, "Modifica scheda n. ${i + 1}", "richiesta non valida: ${it.message ?: "dati non leggibili"}"); conflicts++ }
+                        .onFailure { refuse("Modifica scheda n. ${i + 1}", "richiesta non valida: ${it.message ?: "dati non leggibili"}"); conflicts++ }
                 }
             }
             sql.delete("team_edits", "status<>'pending' AND decided_at>0 AND decided_at<?",
@@ -963,7 +989,7 @@ class TeamSync(private val stock: StockDb) {
                 changes.optJSONArray("loans")?.let { loans ->
                     sql.delete("team_loans", "letter=?", arrayOf(letter))
                     runCatching { storeLoans(sql, loans, forced = letter, skip = null) }
-                        .onFailure { conflict(sql, letter, "Prestiti", "elenco prestiti non valido nel file: ${it.message ?: "dati non leggibili"}"); conflicts++ }
+                        .onFailure { refuse("Prestiti", "elenco prestiti non valido nel file: ${it.message ?: "dati non leggibili"}"); conflicts++ }
                 }
             }
             sql.setTransactionSuccessful()
@@ -1167,6 +1193,12 @@ class TeamSync(private val stock: StockDb) {
         // Changes the central has processed are confirmed. 4.31: they stay in the outbox for a while (as confirmed, no longer sent):
         // if the central went back to an older archive its number is lower than the one already seen, and the rows after it are sent again.
         val now = System.currentTimeMillis()
+        if (processed < confirmedSeq()) {
+            // 4.34: the central went back further than this phone still remembers: say so instead of losing them in silence.
+            val oldest = sql.rawQuery("SELECT MIN(seq) FROM team_sync_outbox", null).use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
+            if (oldest == null || oldest > processed + 1) conflict(sql, "A", "Modifiche di questo telefono",
+                "Il centrale è tornato a un backup più vecchio di quanto questo telefono ricordi: le modifiche più vecchie non si possono rimandare. Ricontrolla le giacenze.")
+        }
         TeamSyncSchema.put(sql, "outbox_confirmed", (if (processed < confirmedSeq()) processed else maxOf(processed, confirmedSeq())).toString())
         sql.delete("team_sync_outbox", "seq<=? AND created_at<?", arrayOf(confirmedSeq().toString(), (now - RETAIN_CONFIRMED_MS).toString()))
         // What is still pending stays on top of the central state.
@@ -1182,8 +1214,10 @@ class TeamSync(private val stock: StockDb) {
             }
         }
         TeamSyncSchema.createScopeTriggers(sql)
+        receiveRefusals(sql, state)
         val myScope = state.optJSONObject("scopes")?.optJSONArray(setting("letter").orEmpty())
-        if (myScope == null || myScope.length() == 0) sql.delete("team_sync_settings", "key='scope'", null)
+        // 4.34: no role from the central yet = only withdraw (before, it meant every permission).
+        if (myScope == null || myScope.length() == 0) TeamSyncSchema.put(sql, "scope", PICK_ONLY)
         else TeamSyncSchema.put(sql, "scope", (0 until myScope.length()).joinToString("\n") { myScope.getString(it) })
         val epoch = state.optString("epoch")
         if (epoch.isNotEmpty()) {
@@ -1346,16 +1380,40 @@ class TeamSync(private val stock: StockDb) {
     }
 
     /** Net quantity of [itemId] taken out by the satellite [letter] (its movements carry the "letter · " prefix). */
-    private fun withdrawnBy(sql: SQLiteDatabase, letter: String, itemId: Long): Double =
-        sql.rawQuery("SELECT -COALESCE(SUM(delta),0) FROM movements WHERE item_id=? AND note LIKE ?",
-            arrayOf(itemId.toString(), "$letter · %")).use { if (it.moveToFirst()) it.getDouble(0) else 0.0 }
+    private fun withdrawnBy(sql: SQLiteDatabase, letter: String, device: String, itemId: Long): Double {
+        fun net(l: String, until: Long) = sql.rawQuery("SELECT -COALESCE(SUM(delta),0) FROM movements WHERE item_id=? AND note LIKE ? AND created_at<=?",
+            arrayOf(itemId.toString(), "$l · %", until.toString())).use { if (it.moveToFirst()) it.getDouble(0) else 0.0 }
+        // 4.34: also under the letters this phone had before (only up to the change: the letter may now be another phone's).
+        val former = lines(setting("former_letters:$device")).mapNotNull { line ->
+            val (l, at) = line.split('|').let { it.getOrNull(0) to it.getOrNull(1)?.toLongOrNull() }
+            if (l != null && at != null && l != letter && ArticleCodes.isSatelliteLetter(l)) net(l, at) else null }
+        return net(letter, Long.MAX_VALUE) + former.sum()
+    }
 
     private fun itemLabel(sql: SQLiteDatabase, itemId: Long?, uid: String): String =
         itemId?.let { id -> sql.rawQuery("SELECT sku,name FROM items WHERE id=?", arrayOf(id.toString())).use {
             if (it.moveToFirst()) "${it.getString(0)} · ${it.getString(1)}" else null } } ?: "Articolo ${uid.take(8)}"
-    private fun conflict(sql: SQLiteDatabase, letter: String, item: String, detail: String) {
+    /** 4.34, satellite: the changes of this phone the central did not apply become conflicts here, once each. */
+    private fun receiveRefusals(sql: SQLiteDatabase, state: JSONObject) {
+        val list = state.optJSONArray("refused") ?: return
+        val me = setting("letter") ?: return
+        // Numbered by the central: a different central or a restored one numbers again from its own point.
+        val source = state.optString("central") + ":" + state.optString("epoch")
+        val seen = setting("refused_seen")?.takeIf { it.substringBeforeLast(':') == source }?.substringAfterLast(':')?.toLongOrNull() ?: 0L
+        var newest = seen
+        for (i in list.length() - 1 downTo 0) {
+            val r = list.optJSONObject(i) ?: continue
+            val id = r.optLong("id"); if (r.optString("letter") != me || id <= seen) continue
+            conflict(sql, "A", r.optString("item").take(200), "Il centrale non l'ha applicato: " + r.optString("detail").take(360))
+            newest = maxOf(newest, id)
+        }
+        TeamSyncSchema.put(sql, "refused_seen", "$source:$newest")
+    }
+    /** [notify]: a change of satellite [letter] the central did not apply, told back to that phone (4.34). */
+    private fun conflict(sql: SQLiteDatabase, letter: String, item: String, detail: String, notify: Boolean = false) {
         sql.insertOrThrow("team_sync_conflicts", null, ContentValues().apply {
-            put("letter", letter); put("item", item.take(200)); put("detail", detail.take(400)); put("created_at", System.currentTimeMillis()) })
+            put("letter", letter); put("item", item.take(200)); put("detail", detail.take(400)); put("created_at", System.currentTimeMillis())
+            if (notify) put("notify", "1") })
     }
     private fun signed(v: Double) = (if (v > 0) "+" else "") + amount(v)
     private fun dimension(v: Double): Double { require(v.isFinite() && v in 2.0..150.0) { "Dimensioni pianta non valide nel file" }; return v }

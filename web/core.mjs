@@ -39,6 +39,8 @@ export function upgrade(s){
 }
 export function nextLabel(label){const t=String(label).trim();let m=t.match(/^(.*?)([0-9]+)$/);if(m)return m[1]+String(BigInt(m[2])+1n).padStart(m[2].length,'0');
  m=t.match(/^(.*?[^A-Za-z])?([A-Ya-y])$/);if(m)return (m[1]??'')+String.fromCharCode(m[2].charCodeAt(0)+1);return t+' 2';}
+// 4.34: a code is the same whatever the capitals, as for the scanner and the server: 'abc-1' and 'ABC-1' cannot share a site.
+const sameCode=(s,wid,sku)=>{const k=String(sku).trim().toUpperCase();if(s.items.some(i=>i.warehouseId===wid&&i.sku.trim().toUpperCase()===k))throw Error('Codice articolo già presente: '+String(sku).trim());};
 const placementByName=(s,wid,location)=>{const m=s.placements.filter(p=>p.warehouseId===wid&&p.name===String(location??'').trim());return m.length===1?m[0].id:null;};
 // 4.31: plain decimals only (no hex, exponent or Infinity); real numbers from a backup skip the text check.
 export const number=(v,min=0)=>{const n=Number(String(v).replace(',','.'));if(typeof v!=='number'&&!/^\s*[+-]?(\d+([.,]\d*)?|[.,]\d+)\s*$/.test(String(v))||!Number.isFinite(n)||n<min||n>1e12)throw Error('Inserisci un numero valido');return n;};
@@ -67,7 +69,7 @@ export function validate(s){
   if(!warehouses.has(i.warehouseId))throw Error('Magazzino non valido');if(!storedText(i.name,180).trim())throw Error('Nome articolo mancante');name(storedText(i.sku,100));name(storedText(i.unit,24));storedText(i.category,100);storedText(i.location,160);storedText(i.note,3000);storedText(i.supplier,160);
   storedNumber(i.quantity);storedNumber(i.minimum);if(i.cost!==null)storedNumber(i.cost);deliveryDays(i.leadDays);
   for(const [k,max] of [['shelfLevel',20],['shelfSlot',50]])if(i[k]!==undefined&&i[k]!==null&&(!Number.isInteger(i[k])||i[k]<1||i[k]>max))throw Error('Ripiano o posizione non validi');
-  // 4.31: case-sensitive like Android (UNIQUE(warehouse_id,sku)): 'abc-1' and 'ABC-1' are two articles.
+  // 4.31: exact codes here, so an older archive still opens; 4.34: new articles are checked whatever the case (sameCode).
   const k=i.warehouseId+'|'+i.sku.trim();if(skus.has(k))throw Error('Codice articolo già presente');skus.add(k);if(i.quantity-(reservedTotals.get(i.id)??0)<-1e-7)throw Error('Le prenotazioni superano la giacenza');
  }
  for(const r of [...s.movements,...s.orders,...s.reservations])if(!itemIds.has(r.itemId))throw Error('Articolo non valido');
@@ -94,7 +96,7 @@ export function apply(state,action,at=Date.now()){
  switch(a.type){
  case 'warehouse':s.warehouses.push({id:uid(),name:name(a.name),location:String(a.location??'').trim(),width:number(a.width??12),depth:number(a.depth??8)});break;
  case 'item':{
-  find(s.warehouses,a.warehouseId);const item={id:uid(),warehouseId:a.warehouseId,sku:name(a.sku),name:name(a.name),category:String(a.category||'Ricambi').trim(),unit:name(a.unit||'pz'),quantity:number(a.quantity),minimum:number(a.minimum||0),cost:optional(a.cost),supplier:String(a.supplier??'').trim(),leadDays:optional(a.leadDays),location:String(a.location??'').trim(),note:String(a.note??'').trim(),placementId:null};
+  find(s.warehouses,a.warehouseId);sameCode(s,a.warehouseId,name(a.sku));const item={id:uid(),warehouseId:a.warehouseId,sku:name(a.sku),name:name(a.name),category:String(a.category||'Ricambi').trim(),unit:name(a.unit||'pz'),quantity:number(a.quantity),minimum:number(a.minimum||0),cost:optional(a.cost),supplier:String(a.supplier??'').trim(),leadDays:optional(a.leadDays),location:String(a.location??'').trim(),note:String(a.note??'').trim(),placementId:null};
   item.placementId=placementByName(s,item.warehouseId,item.location);
   if(item.leadDays!==null&&(!Number.isInteger(item.leadDays)||item.leadDays>3650))throw Error('Giorni di consegna non validi');
   s.items.push(item);if(item.quantity)s.movements.unshift({id:uid(),itemId:item.id,delta:item.quantity,note:'Giacenza iniziale',at});break;
@@ -106,7 +108,7 @@ export function apply(state,action,at=Date.now()){
  case 'order':{const i=find(s.items,a.id);s.orders.unshift({id:uid(),itemId:i.id,quantity:positive(a.quantity),received:0,price:optional(a.price),supplier:String(a.supplier??i.supplier).trim(),status:'DRAFT',at});break;}
  case 'advance':{const o=find(s.orders,a.id);const next={DRAFT:'APPROVED',APPROVED:'ORDERED'}[o.status];if(!next)throw Error('Passaggio non disponibile');o.status=next;break;}
  case 'cancelOrder':{const o=find(s.orders,a.id);if(['RECEIVED','CANCELLED'].includes(o.status))throw Error('Ordine già chiuso');o.status='CANCELLED';break;}
- case 'receive':{const o=find(s.orders,a.id);if(o.status!=='ORDERED')throw Error('Ordine non inviato o già chiuso');const q=positive(a.quantity);if(q>o.quantity-o.received+1e-7)throw Error('Arrivo superiore al residuo');const residual=o.quantity-o.received,applied=Math.min(q,residual);if(applied<=0)throw Error('Ordine già ricevuto');move(s,find(s.items,o.itemId),applied,'Ricezione ordine '+o.id.slice(0,8),at);o.received=applied===residual?o.quantity:Math.min(o.quantity,o.received+applied);if(o.received===o.quantity)o.status='RECEIVED';break;}
+ case 'receive':{const o=find(s.orders,a.id);if(o.status!=='ORDERED')throw Error('Ordine non inviato o già chiuso');const q=positive(a.quantity);if(q>o.quantity-o.received+1e-7)throw Error('Arrivo superiore al residuo');const residual=o.quantity-o.received,applied=Math.min(q,residual);if(applied<=0)throw Error('Ordine già ricevuto');move(s,find(s.items,o.itemId),applied,'Ricezione ordine '+o.id.slice(0,8),at);o.received=residual-applied<=1e-7?o.quantity:Math.min(o.quantity,Math.round((o.received+applied)*1e9)/1e9);if(o.received===o.quantity)o.status='RECEIVED';break;}
  case 'work':{find(s.warehouses,a.warehouseId);const item=a.id?find(s.items,a.id):null;s.works.unshift({id:uid(),warehouseId:a.warehouseId,machine:name(a.machine),description:String(a.description).trim(),itemId:item?.id??null,quantity:item?positive(a.quantity):0,hours:number(a.hours||0),rate:optional(a.rate),partsCost:null,status:'OPEN',at,completedAt:null});if(!s.works[0].description)throw Error('Descrivi il lavoro');break;}
  case 'finish':{const w=find(s.works,a.id);if(w.status!=='OPEN')throw Error('Intervento già chiuso');w.status=a.cancel?'CANCELLED':'DONE';if(!a.cancel){const i=w.itemId?find(s.items,w.itemId):null;if(i)move(s,i,-w.quantity,'Manutenzione: '+w.machine,at);w.partsCost=i?(i.cost===null?null:i.cost*w.quantity):0;w.completedAt=at;}break;}
  case 'placement':{const w=find(s.warehouses,a.warehouseId);if(s.placements.some(x=>x.warehouseId===w.id&&x.name===String(a.name??'').trim()))throw Error('Esiste già una struttura con questo nome');const p={id:uid(),warehouseId:w.id,name:name(a.name),x:number(a.x),y:number(a.y),width:positive(a.width),depth:positive(a.depth)};if(p.x+p.width>w.width+1e-6||p.y+p.depth>w.depth+1e-6)throw Error('La struttura esce dalla pianta');s.placements.push(p);break;}
@@ -161,7 +163,7 @@ export function importCsv(state,text,wid){
  for(const a of parseCsv(text)){
   const i={id:uid(),warehouseId:wid,sku:name(unformula(a.sku)),name:unformula(a.name).trim(),category:a.category||'Ricambi',unit:name(a.unit),quantity:number(a.quantity),minimum:number(a.minimum),cost:optional(a.cost),supplier:unformula(a.supplier),leadDays:optional(a.leadDays),location:unformula(a.location),note:unformula(a.note),placementId:null,shelfLevel:shelfNumber(a.level,20,'Ripiano'),shelfSlot:shelfNumber(a.slot,50,'Posizione')};i.placementId=placementByName(s,wid,i.location);
   if(i.leadDays!==null&&(!Number.isInteger(i.leadDays)||i.leadDays>3650))throw Error('Giorni di consegna non validi');
-  s.items.push(i);if(i.quantity)s.movements.push({id:uid(),itemId:i.id,delta:i.quantity,note:'Importazione inventario CSV Android',at});
+  sameCode(s,wid,i.sku);s.items.push(i);if(i.quantity)s.movements.push({id:uid(),itemId:i.id,delta:i.quantity,note:'Importazione inventario CSV Android',at});
  }return validate(s);
 }
 const csvField=x=>'"'+String(x??'').replace(/"/g,'""')+'"';
@@ -279,7 +281,7 @@ function addTeamSite(s,snapshot,label,at){
    quantity:number(a.quantity),minimum:number(a.minimum??0),cost:a.cost==null?null:number(a.cost),supplier:String(a.supplier??'').slice(0,160),
    leadDays:Number.isInteger(a.lead)&&a.lead>=0&&a.lead<=3650?a.lead:null,location:place?.name??'',note:String(a.note??'').slice(0,3000),
    placementId:place?.id??null,shelfLevel:place?whole(a.level,20):null,shelfSlot:place?whole(a.slot,50):null};
-  s.items.push(i);if(i.quantity)s.movements.push({id:uid(),itemId:i.id,delta:i.quantity,note:'Aggiornamento della squadra',at});
+  sameCode(s,wid,i.sku);s.items.push(i);if(i.quantity)s.movements.push({id:uid(),itemId:i.id,delta:i.quantity,note:'Aggiornamento della squadra',at});
  }
  return {wid,items:(snapshot.items??[]).length};
 }

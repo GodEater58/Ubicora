@@ -12,7 +12,12 @@ import android.nfc.tech.NdefFormatable
  * guided picking, shelf check). The QR stays the universal label: NFC is a faster second way.
  */
 object NfcLabels {
-    /** Text of the first text record of the tag, or null when the tag is empty or holds something else. */
+    /**
+     * 4.34: tags are written with a record of Ubicora's own type, the only one the app asks Android for: before,
+     * it asked for every text tag and opened on anyone's. Tags written earlier (text record) are still read.
+     */
+    const val MIME = "application/x-ubicora"
+    /** Text of the first label record of the tag, or null when the tag is empty or holds something else. */
     fun read(tag: Tag): String? {
         val ndef = Ndef.get(tag) ?: return null
         ndef.connect()
@@ -22,6 +27,8 @@ object NfcLabels {
 
     /** Decodes an NFC Forum "text" record: status byte (encoding + language length), language, text. */
     fun text(record: NdefRecord): String? {
+        if (record.tnf == NdefRecord.TNF_MIME_MEDIA && String(record.type, Charsets.US_ASCII) == MIME)
+            return record.payload?.toString(Charsets.UTF_8)?.takeIf { it.isNotBlank() }
         if (record.tnf != NdefRecord.TNF_WELL_KNOWN || !record.type.contentEquals(NdefRecord.RTD_TEXT)) return null
         val payload = record.payload ?: return null
         if (payload.isEmpty()) return null
@@ -33,11 +40,11 @@ object NfcLabels {
     }
 
     /**
-     * The label as a text record. 4.20: with [appPackage], an Android Application Record follows it, so touching
+     * The label as a record of type [MIME]. 4.20: with [appPackage], an Android Application Record follows it, so touching
      * the tag opens Ubicora even when it is closed (Android starts the app and hands it the text).
      */
     fun message(payload: String, appPackage: String? = null): NdefMessage {
-        val text = NdefRecord.createTextRecord("it", payload)
+        val text = NdefRecord.createMime(MIME, payload.toByteArray(Charsets.UTF_8))
         return if (appPackage.isNullOrBlank()) NdefMessage(arrayOf(text))
         else NdefMessage(arrayOf(text, NdefRecord.createApplicationRecord(appPackage)))
     }

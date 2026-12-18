@@ -55,7 +55,7 @@ class StockViewModel(app: Application): AndroidViewModel(app) {
             // 4.15 guided picking: only the label of the expected article confirms the withdrawal.
             ui=ui.copy(pickScanItemId=null,pickScanMissedId=expected)
             val read=readArticleLabel(raw)?.takeIf { it.warehouseId==null || it.warehouseId==warehouse.id }
-                ?.let { t -> ui.items.firstOrNull { it.sku.equals(t.sku,ignoreCase=true) } }
+                ?.let { t -> ArticleCodes.findBySku(ui.items,t.sku) }
             if(read?.id==expected) confirmPick(expected)
             else ui=ui.copy(message="Etichetta diversa: serve ${ui.items.firstOrNull { it.id==expected }?.name ?: "l'articolo della lista"}.")
             return
@@ -94,7 +94,7 @@ class StockViewModel(app: Application): AndroidViewModel(app) {
             ui=ui.copy(scannedItemId=null,message="Questa etichetta appartiene a un altro magazzino. Cambia magazzino e riprova.")
             return
         }
-        val item=ui.items.firstOrNull { it.sku.equals(target.sku,ignoreCase=true) }
+        val item=ArticleCodes.findBySku(ui.items,target.sku)
         ui=if(item!=null) ui.copy(scannedItemId=item.id,shelfOpenId=null,message=null)
         else ui.copy(scannedItemId=null,message="Articolo ${target.sku} non trovato in ${warehouse.name}.")
     }
@@ -184,7 +184,7 @@ class StockViewModel(app: Application): AndroidViewModel(app) {
             return
         }
         val item=readArticleLabel(raw)?.takeIf { it.warehouseId==null || it.warehouseId==warehouse.id }
-            ?.let { t -> ui.items.firstOrNull { it.sku.equals(t.sku,ignoreCase=true) } }
+            ?.let { t -> ArticleCodes.findBySku(ui.items,t.sku) }
         when {
             item==null -> ui=ui.copy(scanSignal=ScanSignal(false,System.nanoTime()))
             item.id in check.seen -> Unit   // already ticked: silence
@@ -217,16 +217,18 @@ class StockViewModel(app: Application): AndroidViewModel(app) {
         val quantity=minOf(line.quantity,item.quantity)
         if(!(quantity>0.0)) { ui=ui.copy(message="${item.name}: a scaffale non ce n'è. Salta o togli dalla lista."); return }
         val label=MovementUndo.label(-quantity,item)
+        val missing=StockRules.difference(line.quantity,quantity)
         execute(onSuccess={
             // The line stays as done (last in the list) until every article has been taken: the map shows where the walk has been.
-            ui=ui.copy(pickList=PickLists.finished(ui.pickList.filter { it.itemId!=itemId }+line.copy(done=true,skipped=false)),
-                pickScanMissedId=null,movementUndo=MovementUndo(itemId,-quantity,label,System.nanoTime()))
+            ui=ui.copy(pickList=PickLists.taken(ui.pickList,line,quantity),pickScanMissedId=null,
+                message=if(missing>StockRules.QUANTITY_EPSILON) "${item.name}: presi ${amount(quantity)}, ne mancano ${amount(missing)}: restano in fondo alla lista" else ui.message,
+                movementUndo=MovementUndo(itemId,-quantity,label,System.nanoTime()))
         },light=true) { db.movement(itemId,-quantity,"Prelievo guidato") }
     }
     private fun handleBurstScan(raw:String,warehouse:Warehouse) {
         val target=readArticleLabel(raw)
         val item=target?.takeIf { it.warehouseId==null || it.warehouseId==warehouse.id }
-            ?.let { t -> ui.items.firstOrNull { it.sku.equals(t.sku,ignoreCase=true) } }
+            ?.let { t -> ArticleCodes.findBySku(ui.items,t.sku) }
         val pending=ui.burstItemId
         when {
             item==null -> {
@@ -408,13 +410,13 @@ class StockViewModel(app: Application): AndroidViewModel(app) {
     /** Satellite with a department: true when [category] is outside it (the central decides). */
     private fun outsideDepartment(category:String?):Boolean {
         val t=ui.team
-        return t.role==TeamRole.SATELLITE && t.covers(ui.warehouse?.id) && t.scope.isNotEmpty() && category!=null && category !in t.scope
+        return t.role==TeamRole.SATELLITE && t.covers(ui.warehouse?.id) && category!=null && !TeamSync.allows(t.scope,category)
     }
     private fun department()=if(pickOnly) "solo prelievo" else ui.team.department.joinToString(", ")
     /** 4.20: false on a satellite, where the map comes from the central (same rule as [requireMapEditable]). */
     val mapEditable:Boolean get() { val t=ui.team; return !(t.role==TeamRole.SATELLITE && t.covers(ui.warehouse?.id)) }
     /** 4.19.2: a satellite that can only withdraw and lend here. */
-    val pickOnly:Boolean get() { val t=ui.team; return t.role==TeamRole.SATELLITE && t.covers(ui.warehouse?.id) && t.scope==listOf(TeamSync.PICK_ONLY) }
+    val pickOnly:Boolean get() { val t=ui.team; return t.role==TeamRole.SATELLITE && t.covers(ui.warehouse?.id) && (t.scope.isEmpty() || TeamSync.PICK_ONLY in t.scope) }
     /** Categories offered for a new article: the department on a satellite, otherwise all (empty). */
     fun departmentCategories():List<String> { val t=ui.team
         return if(t.role==TeamRole.SATELLITE && t.covers(ui.warehouse?.id)) t.department else emptyList() }
@@ -760,7 +762,7 @@ class StockViewModel(app: Application): AndroidViewModel(app) {
         val undo=ui.movementUndo ?: return
         if(refusedWhileBusy()) return
         ui=ui.copy(movementUndo=null)
-        execute(light=true) { team.returning { db.movement(undo.itemId,-undo.delta,"Annullato: ${undo.label}".take(250)) } }
+        execute(light=true) { team.returning { db.movement(undo.itemId,-undo.delta,"Annullato: ${undo.label}".take(250),system=true) } }
     }
     fun dismissMovementUndo(token:Long) { if(ui.movementUndo?.token==token) ui=ui.copy(movementUndo=null) }
     fun reconcileQuantity(itemId:Long,counted:Double,reason:String) = execute {

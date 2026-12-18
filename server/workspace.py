@@ -18,7 +18,8 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 MAX_BYTES = 8 * 1024 * 1024
-# Prices and costs a VIEWER does not see.
+# Prices and costs only the roles that spend see (4.34: before, only VIEWER had them hidden).
+COST_ROLES = {"MANAGER", "PURCHASING"}
 COST_FIELDS = {"items": ("cost",), "orders": ("price",), "works": ("rate", "partsCost")}
 
 
@@ -270,7 +271,7 @@ def router(authorize, connect, role_for):
             row = cur.fetchone()
             data = row["data"] if row else empty()
             return {"revision": row["revision"] if row else 0,
-                    "data": without_costs(data) if role == "VIEWER" else data,
+                    "data": data if role in COST_ROLES else without_costs(data),
                     "can_write": role == "MANAGER"}
 
     @api.put("/workspace/{tenant}")

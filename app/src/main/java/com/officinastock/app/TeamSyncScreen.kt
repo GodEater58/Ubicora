@@ -298,7 +298,7 @@ import java.util.Locale
     editScope?.let { l -> AlertDialog(onDismissRequest = { editScope = null }, title = { Text("Permessi del telefono $l") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             // 4.19: three levels, from the most limited to the freest.
-            val pickOnly = TeamSync.PICK_ONLY in scopeChoice
+            val pickOnly = TeamSync.PICK_ONLY in scopeChoice || scopeChoice.isEmpty()   // 4.34: nothing assigned = only withdraw
             Text("Cosa può fare il telefono $l. Arriva al prossimo scambio.", fontSize = 12.sp, color = TextSecondary)
             // 4.21: the maintainer has a department too, and changes the cards in it (validated by the central).
             val maintainer = !pickOnly && TeamSync.isMaintainer(scopeChoice)
@@ -340,7 +340,7 @@ import java.util.Locale
             }
         }
     }, confirmButton = { TextButton(onClick = {
-            if (TeamSync.PICK_ONLY in scopeChoice) model.setTeamPickOnly(l)
+            if (TeamSync.PICK_ONLY in scopeChoice || scopeChoice.isEmpty()) model.setTeamPickOnly(l)
             else model.setTeamScope(l, TeamSync.department(scopeChoice), maintainer = TeamSync.isMaintainer(scopeChoice))
             editScope = null }) { Text("Salva") } },
         dismissButton = { TextButton(onClick = { editScope = null }) { Text("Annulla") } }) }
@@ -353,7 +353,7 @@ import java.util.Locale
 fun permissionLabel(scope: List<String>): String {
     val department = TeamSync.department(scope)
     return when {
-        scope == listOf(TeamSync.PICK_ONLY) -> "Solo prelievo e prestito"
+        scope.isEmpty() || TeamSync.PICK_ONLY in scope -> "Solo prelievo e prestito"
         TeamSync.isMaintainer(scope) -> "Manutentore · " + (department.joinToString(", ").ifEmpty { "tutte le categorie" })
         else -> "Operatore · " + department.joinToString(", ")
     }
